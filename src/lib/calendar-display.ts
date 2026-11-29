@@ -52,6 +52,12 @@ export function eventUrl(
   if (isDzikiSopotEvent(event)) {
     return action ? "/dziki-sopot/participants" : "/dziki-sopot";
   }
+  if (event.id === "ochp-2027" || /очп[-\s]?2027/i.test(event.title) || /ochp[-\s]?2027/i.test(event.title)) {
+    return "/ochp/2027";
+  }
+  if (event.id === "knopki-2026" || event.title.toLowerCase().includes("кнопочн")) {
+    return "https://t.me/knopki_pl/94";
+  }
   if (isDsFridaySync(event.id)) {
     return `/calendar/${event.id}`;
   }

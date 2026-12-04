@@ -9,8 +9,17 @@ import {
   parseKnownOchpYearSlug,
 } from "@/lib/ochp-seasons";
 
+const CHGK_EDITORS = [
+  { name: "Михаил Иванов", id: 12160 },
+  { name: "Михаил Карпук", id: 13638 },
+  { name: "Николай Лёгенький", id: 18132 },
+  { name: "Александр Мерзликин", id: 46788 },
+  { name: "Максим Мерзляков", id: 20700 },
+  { name: "Костянтын Каунин", id: 74893 },
+  { name: "Антон Саксонов", id: 87637 },
+] as const;
+
 const PROGRAM = [
-  "105 вопросов ЧГК (Иванов, Карпук, Лёгенький,  Мерзликин, Мерзляков, Каунин, Саксонов)",
   "Дневные субботние игры (мы пока работаем над программой в связи с новым местом)",
   'Вечерняя "тёмная" программа в субботу',
   "в пятницу - синхрон вечером прямо в МПИ (за небольшую доплату)",
@@ -71,6 +80,28 @@ export default async function OchpAboutPage({
             В программе
           </h2>
           <ul className="space-y-2">
+            <li className="flex items-start gap-2 text-sm leading-relaxed">
+              <span className="mt-1.5 text-xs text-accent" aria-hidden="true">
+                ●
+              </span>
+              <span>
+                105 вопросов ЧГК (
+                {CHGK_EDITORS.map((editor, index) => (
+                  <span key={editor.id}>
+                    {index > 0 ? ", " : null}
+                    <a
+                      href={`https://rating.chgk.info/players/${editor.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-accent hover:underline"
+                    >
+                      {editor.name}
+                    </a>
+                  </span>
+                ))}
+                )
+              </span>
+            </li>
             {PROGRAM.map((item) => (
               <li key={item} className="flex items-start gap-2 text-sm leading-relaxed">
                 <span className="mt-1.5 text-xs text-accent" aria-hidden="true">

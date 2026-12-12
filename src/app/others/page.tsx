@@ -9,7 +9,7 @@ import {
 export const metadata: Metadata = {
   title: "Другие турниры",
   description:
-    "Турниры вне польских лиг портала — ОЧЧ, ОЧБ и Пражма.",
+    "Турниры вне польских лиг портала — кнопочные игры, ОЧЧ, ОЧБ и Пражма.",
 };
 
 // Recomputed on each request so a tournament moves the day after it ends.

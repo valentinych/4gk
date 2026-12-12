@@ -16,6 +16,16 @@ export interface OtherTournament {
 /** Hub listing for «Другие турниры». */
 export const OTHER_TOURNAMENTS: OtherTournament[] = [
   {
+    href: "/knopki",
+    emoji: "🔘",
+    title: "Чемпионат Польши по кнопочным играм",
+    description: "Эрудит-квартет, Тройки, Спина к спине и ИСИ. Живые результаты.",
+    cities: ["Варшава"],
+    dateLabel: "12–13 декабря 2026",
+    startDate: "2026-12-12",
+    endDate: "2026-12-13",
+  },
+  {
     href: "/ochch",
     emoji: "🇨🇿",
     title: "ОЧЧ-2026",

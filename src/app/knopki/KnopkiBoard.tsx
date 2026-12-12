@@ -75,7 +75,8 @@ function BoutGroups({ bouts }: { bouts: KnopkiBout[] }) {
                 {round.bouts.map((bout, index) => {
                   const line = boutLine(bout);
                   return (
-                    <li key={`${bout.label}-${index}`} className="text-sm">
+                    <li key={`${bout.hall}-${bout.label}-${index}`} className="text-sm">
+                      {bout.hall ? <span className="font-medium">{bout.hall} · </span> : null}
                       <span className="font-mono text-xs text-muted">{bout.label}</span>
                       {line ? <span className="mx-2">{line}</span> : null}
                       {bout.status ? <span className="text-xs text-muted">{bout.status}</span> : null}

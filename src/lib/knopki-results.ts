@@ -146,36 +146,44 @@ function isHostName(value: string): boolean {
   return true;
 }
 
+/** Host or room cell. Status («Бой окончен») and team names are not halls. */
+function isEkHallPiece(value: string): boolean {
+  const text = clean(value);
+  if (!text || /^E\d+$/.test(text)) return false;
+  if (EK_VENUE_BY_HOST[text.toLowerCase()] || isVenue(text)) return true;
+  if (!text.includes("/")) return false;
+  const parts = text.split(/\s*\/\s*/).map((part) => clean(part)).filter(Boolean);
+  if (parts.length < 2) return false;
+  const venue = parts[1] ?? "";
+  return isVenue(venue) || Boolean(EK_VENUE_BY_HOST[(parts[0] ?? "").toLowerCase()]);
+}
+
 /**
  * Cells closest to the bout row first.
  * Same cell «Имя / Площадка», or the name with the room on the next row.
  * Bare ЭК hosts fall back to the known rooms only when the sheet has no room.
  */
 function ekHallFromCells(cells: string[]): string {
-  const withSlash = cells.find((cell) => cell.includes("/"));
+  const withSlash = cells.find((cell) => cell.includes("/") && isEkHallPiece(cell));
   if (withSlash) return normalizeHallLabel(withSlash);
-  if (cells.length >= 2) {
-    const closer = cells[0] ?? "";
-    const farther = cells[1] ?? "";
-    if (isVenue(closer) && !isVenue(farther)) return pairHostAndVenue(farther, closer);
-    if (isVenue(farther) && !isVenue(closer)) return pairHostAndVenue(closer, farther);
+  const venue = cells.find((cell) => isVenue(cell));
+  const host = cells.find((cell) => EK_VENUE_BY_HOST[clean(cell).toLowerCase()]);
+  if (host && venue) return pairHostAndVenue(host, venue);
+  if (host) {
+    const mapped = EK_VENUE_BY_HOST[clean(host).toLowerCase()];
+    return mapped ? `${clean(host)} / ${mapped}` : clean(host);
   }
-  const only = cells[0] ?? "";
-  if (!only) return "";
-  const mapped = EK_VENUE_BY_HOST[only.toLowerCase()];
-  if (mapped) return `${only} / ${mapped}`;
-  return only;
+  return venue ? clean(venue) : "";
 }
 
+/** Nearest host/venue above this bout. Later rounds reuse the top-of-sheet hall. */
 function ekHallAt(rows: string[][], boutRow: number, col: number): string {
   const cells: string[] = [];
-  for (let i = boutRow - 1; i >= Math.max(0, boutRow - 3); i--) {
+  for (let i = boutRow - 1; i >= 0; i--) {
     const cell = clean(rows[i]?.[col] ?? "");
-    if (!cell) continue;
-    if (/не начат|ожидан|ждём|ждем/i.test(cell) || /^(раунд|финал)\b/i.test(cell)) break;
-    if (/^E\d+$/.test(cell)) break;
+    if (!isEkHallPiece(cell)) continue;
     cells.push(cell);
-    if (cells.length === 2) break;
+    if (cell.includes("/") || cells.length === 2) break;
   }
   return ekHallFromCells(cells);
 }
@@ -361,7 +369,7 @@ function parseEkBouts(rows: string[][]): KnopkiBout[] {
     if (cols.length < 2) continue;
 
     for (const col of cols) {
-      const hall = ekHallAt(rows, r, col.index);
+      const hall = ekHallAt(rows, r, col.index) || hallByCol.get(col.index) || "";
       if (hall) hallByCol.set(col.index, hall);
     }
 

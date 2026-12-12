@@ -266,6 +266,54 @@ async function readSheet(fileId: string, gid: string): Promise<string[][]> {
   return parseCsv(csv);
 }
 
+/** CSV that keeps newlines inside quoted cells. The shared parser splits those rows. */
+function parseQuotedCsv(text: string): string[][] {
+  const raw = text.replace(/^\uFEFF/, "");
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (raw[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else quoted = false;
+      } else cell += ch;
+      continue;
+    }
+    if (ch === '"') {
+      quoted = true;
+    } else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && raw[i + 1] === "\n") i += 1;
+      row.push(cell);
+      cell = "";
+      if (row.some((item) => item.trim())) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    if (row.some((item) => item.trim())) rows.push(row);
+  }
+  return rows;
+}
+
+async function readQuotedSheet(fileId: string, gid: string): Promise<string[][]> {
+  const csv = await fetchUrl(
+    `https://docs.google.com/spreadsheets/d/${fileId}/export?format=csv&gid=${gid}`,
+  );
+  if (csv.slice(0, 200).toLowerCase().includes("<html")) {
+    throw new Error(`Таблица ${fileId} не отдаёт CSV`);
+  }
+  return parseQuotedCsv(csv);
+}
+
 function progressLines(rows: string[][]): string[] {
   const found: string[] = [];
   for (const row of rows) {
@@ -641,6 +689,74 @@ function narrowRank(id: KnopkiGameId, tables: KnopkiTable[]): KnopkiTable[] {
   });
 }
 
+/** ISI venue grid (ПЛОЩАДКИ). gid is stable; the tab title is not. */
+const ISI_VENUES_GID = "1811111088";
+
+function isIsiVenueHeader(cell: string): boolean {
+  const text = clean(cell);
+  if (!text.includes("/") || text.includes("·") || text.length > 48) return false;
+  return !/раунд|финал|состав|ждём|ждем|бой/i.test(text);
+}
+
+function isiHallLabel(cell: string): string {
+  const text = clean(cell).replace(/\s*\(\d+\)\s*$/, "");
+  return text.includes("/") ? normalizeHallLabel(text) : text;
+}
+
+function parseIsiVenueDetail(detail: string): { round: string; status: string; players: KnopkiPlayer[] } {
+  const lines = detail
+    .replace(/\u00a0/g, " ")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean);
+  const head = (lines[0] ?? "").split("·").map((part) => part.trim());
+  const players: KnopkiPlayer[] = [];
+  for (const line of lines.slice(1)) {
+    for (const name of line.split("/").map((part) => part.trim()).filter(Boolean)) {
+      players.push({ name, score: "" });
+    }
+  }
+  return { round: head[0] ?? "", status: head.slice(1).join(" · "), players };
+}
+
+function parseIsiVenues(rows: string[][]): KnopkiBout[] {
+  let headerRow = -1;
+  const halls = new Map<number, string>();
+  for (let r = 0; r < rows.length; r++) {
+    const found: { index: number; label: string }[] = [];
+    (rows[r] ?? []).forEach((cell, index) => {
+      if (isIsiVenueHeader(cell)) found.push({ index, label: isiHallLabel(cell) });
+    });
+    if (found.length >= 2) {
+      headerRow = r;
+      for (const item of found) halls.set(item.index, item.label);
+      break;
+    }
+  }
+  if (headerRow < 0) return [];
+
+  const bouts: KnopkiBout[] = [];
+  for (let r = headerRow + 1; r < rows.length; r++) {
+    const line = rows[r] ?? [];
+    const wave = clean(line[0] ?? "");
+    for (const [col, hall] of halls) {
+      const id = clean(line[col] ?? "");
+      if (!/^I\d+$/i.test(id)) continue;
+      const detail = parseIsiVenueDetail(line[col + 1] ?? "");
+      const round = /^\d+$/.test(wave) && detail.round ? `Заход ${wave} · ${detail.round}` : detail.round;
+      const bout = publishBout({
+        label: id.toUpperCase(),
+        status: detail.status,
+        hall,
+        round,
+        players: detail.players,
+      });
+      if (bout) bouts.push(bout);
+    }
+  }
+  return bouts;
+}
+
 function parseIsiSchedule(rows: string[][]): KnopkiBout[] {
   const bouts: KnopkiBout[] = [];
   for (let r = 0; r < rows.length; r++) {
@@ -754,8 +870,16 @@ async function loadGame(file: { name: string; id: string } | undefined, spec: (t
     const byName = new Map(tabs.map((tab) => [tab.name, tab]));
     const rank = byName.get("RANK");
     const schedule = byName.get("SCHEDULE");
+    const isiVenues =
+      spec.id === "isi"
+        ? (tabs.find((tab) => tab.gid === ISI_VENUES_GID) ?? byName.get("ПЛОЩАДКИ") ?? schedule)
+        : undefined;
     const rankRows = rank ? await readSheet(file.id, rank.gid) : [];
-    const scheduleRows = schedule ? await readSheet(file.id, schedule.gid) : [];
+    const scheduleRows = isiVenues
+      ? await readQuotedSheet(file.id, isiVenues.gid)
+      : schedule
+        ? await readSheet(file.id, schedule.gid)
+        : [];
     game.progress = progressLines([...rankRows, ...scheduleRows]);
     game.tables = narrowRank(spec.id, tablesFromGrid(rankRows));
 
@@ -766,7 +890,10 @@ async function loadGame(file: { name: string; id: string } | undefined, spec: (t
       game.bouts = parsePairBouts(scheduleRows, halls);
     }
     if (spec.id === "sks") game.bouts = parseSpinnerBouts(scheduleRows);
-    if (spec.id === "isi") game.bouts = parseIsiSchedule(scheduleRows);
+    if (spec.id === "isi") {
+      const venues = parseIsiVenues(scheduleRows);
+      game.bouts = venues.length ? venues : parseIsiSchedule(scheduleRows);
+    }
 
     if (spec.id === "isi" && !rank && !game.tables.length) {
       const protocols = tabs.filter((tab) => /^I\d+$/i.test(tab.name));

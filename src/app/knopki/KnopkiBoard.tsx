@@ -5,8 +5,21 @@ import { ExternalLink } from "lucide-react";
 import {
   KNOPKI_REFRESH_SECONDS,
   type KnopkiBout,
+  type KnopkiGame,
+  type KnopkiGameId,
   type KnopkiResults,
 } from "@/lib/knopki-results";
+
+const TAB_LABEL: Record<KnopkiGameId, string> = {
+  ek: "ЭК",
+  troika: "Тройки",
+  sks: "СКС",
+  isi: "ИСИ",
+};
+
+function isGameId(value: string): value is KnopkiGameId {
+  return value === "ek" || value === "troika" || value === "sks" || value === "isi";
+}
 
 function isResults(data: unknown): data is KnopkiResults {
   return Boolean(data && typeof data === "object" && Array.isArray((data as KnopkiResults).games));
@@ -27,10 +40,173 @@ function boutLine(bout: KnopkiBout): string {
     .join(" · ");
 }
 
+function groupBouts(bouts: KnopkiBout[]): { hall: string; rounds: { round: string; bouts: KnopkiBout[] }[] }[] {
+  const groups: { hall: string; rounds: { round: string; bouts: KnopkiBout[] }[] }[] = [];
+  for (const bout of bouts) {
+    let group = groups.find((item) => item.hall === bout.hall);
+    if (!group) {
+      group = { hall: bout.hall, rounds: [] };
+      groups.push(group);
+    }
+    let round = group.rounds.find((item) => item.round === bout.round);
+    if (!round) {
+      round = { round: bout.round, bouts: [] };
+      group.rounds.push(round);
+    }
+    round.bouts.push(bout);
+  }
+  return groups;
+}
+
+function BoutGroups({ bouts }: { bouts: KnopkiBout[] }) {
+  return (
+    <div className="space-y-4">
+      {groupBouts(bouts).map((group) => (
+        <div key={group.hall || group.rounds.map((round) => round.round).join("|") || "bouts"}>
+          {group.hall ? <h4 className="mb-2 text-sm font-semibold">{group.hall}</h4> : null}
+          {group.rounds.map((round) => (
+            <div key={round.round || "round"} className="mb-3 last:mb-0">
+              {round.round ? (
+                <p className={`mb-1 ${group.hall ? "text-xs font-medium text-muted" : "text-sm font-semibold"}`}>
+                  {round.round}
+                </p>
+              ) : null}
+              <ul className="space-y-2">
+                {round.bouts.map((bout, index) => {
+                  const line = boutLine(bout);
+                  return (
+                    <li key={`${bout.label}-${index}`} className="text-sm">
+                      <span className="font-mono text-xs text-muted">{bout.label}</span>
+                      {line ? <span className="mx-2">{line}</span> : null}
+                      {bout.status ? <span className="text-xs text-muted">{bout.status}</span> : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function GamePanel({ game }: { game: KnopkiGame }) {
+  const hasSchedule = game.rosters.length > 0 || game.bouts.length > 0;
+  return (
+    <section
+      id={`knopki-${game.id}`}
+      role="tabpanel"
+      aria-labelledby={`knopki-tab-${game.id}`}
+      className="rounded-xl border border-border bg-surface p-4 sm:p-5"
+    >
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id={`knopki-${game.id}-title`} className="text-base font-bold">
+          {game.title}
+        </h2>
+        {game.sheetUrl ? (
+          <a
+            href={game.sheetUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
+          >
+            Таблица <ExternalLink className="h-3 w-3" />
+          </a>
+        ) : null}
+      </div>
+      {game.progress.length > 0 ? <p className="mb-3 text-xs text-muted">{game.progress.join(" · ")}</p> : null}
+      {game.error ? <p className="text-sm text-muted">{game.error}</p> : null}
+      {!game.error && game.id === "isi" && !game.sheetUrl ? (
+        <p className="text-sm text-muted">Таблицу ИСИ добавят в папку — раздел обновится сам.</p>
+      ) : null}
+      {!game.error && (game.sheetUrl || game.id !== "isi") ? (
+        <>
+          <h3 className="mb-2 text-sm font-semibold">Положение</h3>
+          {game.tables.length > 0 ? (
+            <div className="space-y-4">
+              {game.tables.map((table, tableIndex) => (
+                <div key={`${table.title}-${tableIndex}`}>
+                  {table.title ? <h4 className="mb-2 text-sm font-semibold">{table.title}</h4> : null}
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-border text-xs uppercase tracking-wide text-muted">
+                          {table.columns.map((column) => (
+                            <th
+                              key={column}
+                              className={`px-3 py-2 font-medium ${column === table.columns[1] ? "text-left" : "text-center"}`}
+                            >
+                              {column}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {table.rows.map((row, index) => (
+                          <tr key={`${row[1]}-${index}`} className="hover:bg-surface/50">
+                            {row.map((cell, cellIndex) => (
+                              <td
+                                key={`${table.columns[cellIndex]}-${cellIndex}`}
+                                className={`px-3 py-2 ${
+                                  cellIndex === 1 ? "text-left font-medium" : "text-center font-mono text-xs tabular-nums"
+                                }`}
+                              >
+                                {cell || "—"}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Пока нет результатов</p>
+          )}
+
+          <h3 className="mb-2 mt-6 text-sm font-semibold">Расписание</h3>
+          {hasSchedule ? (
+            <>
+              {game.rosters.length > 0 ? (
+                <ul className="mb-4 space-y-2">
+                  {game.rosters.map((roster) => (
+                    <li key={roster.title} className="text-sm">
+                      <span className="font-medium">{roster.title}</span>
+                      {roster.note ? <span className="text-muted"> · {roster.note}</span> : null}
+                      <span className="mt-0.5 block text-muted">{roster.names.join(", ")}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {game.bouts.length > 0 ? <BoutGroups bouts={game.bouts} /> : null}
+            </>
+          ) : (
+            <p className="text-sm text-muted">Расписание появится с жеребьёвкой</p>
+          )}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 export function KnopkiBoard({ initial }: { initial: KnopkiResults }) {
   const [results, setResults] = useState(initial);
+  const [tab, setTab] = useState<KnopkiGameId>("ek");
   const [secondsLeft, setSecondsLeft] = useState(KNOPKI_REFRESH_SECONDS);
   const [refreshFailed, setRefreshFailed] = useState(false);
+
+  useEffect(() => {
+    const readHash = () => {
+      const id = window.location.hash.replace(/^#/, "");
+      if (isGameId(id)) setTab(id);
+    };
+    readHash();
+    window.addEventListener("hashchange", readHash);
+    return () => window.removeEventListener("hashchange", readHash);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -70,110 +246,61 @@ export function KnopkiBoard({ initial }: { initial: KnopkiResults }) {
     };
   }, []);
 
+  function select(id: KnopkiGameId) {
+    setTab(id);
+    const next = `${window.location.pathname}${window.location.search}#${id}`;
+    window.history.replaceState(null, "", next);
+  }
+
+  function onTabsKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const index = results.games.findIndex((game) => game.id === tab);
+    if (index < 0) return;
+    let next = index;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % results.games.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + results.games.length) % results.games.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = results.games.length - 1;
+    else return;
+    event.preventDefault();
+    const id = results.games[next]?.id;
+    if (!id) return;
+    select(id);
+    document.getElementById(`knopki-tab-${id}`)?.focus();
+  }
+
+  const game = results.games.find((item) => item.id === tab) ?? results.games[0];
+
   return (
-    <div id="page-knopki-board" className="space-y-6">
+    <div id="page-knopki-board" className="space-y-4">
+      <div className="sticky top-14 z-30 -mx-4 border-b border-border bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6">
+        <div role="tablist" aria-label="Игры" className="flex gap-2 overflow-x-auto" onKeyDown={onTabsKeyDown}>
+          {results.games.map((item) => {
+            const selected = item.id === game?.id;
+            return (
+              <button
+                key={item.id}
+                id={`knopki-tab-${item.id}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`knopki-${item.id}`}
+                aria-label={item.title}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => select(item.id)}
+                className={`min-h-11 shrink-0 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
+                  selected ? "bg-foreground text-background" : "bg-surface text-muted"
+                }`}
+              >
+                {TAB_LABEL[item.id]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <p className="text-sm text-muted tabular-nums">
         Обновление через {secondsLeft} с{refreshFailed ? " · не удалось" : ""}
       </p>
-      {results.games.map((game) => {
-        const hasBody = game.tables.length > 0 || game.rosters.length > 0 || game.bouts.length > 0;
-        return (
-          <section
-            key={game.id}
-            id={`knopki-${game.id}`}
-            className="rounded-xl border border-border bg-surface p-5"
-            aria-labelledby={`knopki-${game.id}-title`}
-          >
-            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-              <h2 id={`knopki-${game.id}-title`} className="text-base font-bold">
-                {game.title}
-              </h2>
-              {game.sheetUrl ? (
-                <a
-                  href={game.sheetUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
-                >
-                  Таблица <ExternalLink className="h-3 w-3" />
-                </a>
-              ) : null}
-            </div>
-            {game.progress.length > 0 ? (
-              <p className="mb-3 text-xs text-muted">{game.progress.join(" · ")}</p>
-            ) : null}
-            {game.error ? <p className="text-sm text-muted">{game.error}</p> : null}
-            {!game.error && !hasBody ? (
-              <p className="text-sm text-muted">
-                {game.id === "isi" && !game.sheetUrl
-                  ? "Таблицу ИСИ добавят в папку — раздел обновится сам."
-                  : "Пока нет результатов"}
-              </p>
-            ) : null}
-            {game.rosters.length > 0 ? (
-              <ul className="mb-4 space-y-2">
-                {game.rosters.map((roster) => (
-                  <li key={roster.title} className="text-sm">
-                    <span className="font-medium">{roster.title}</span>
-                    {roster.note ? <span className="text-muted"> · {roster.note}</span> : null}
-                    <span className="mt-0.5 block text-muted">{roster.names.join(", ")}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <div className="space-y-4">
-              {game.tables.map((table, tableIndex) => (
-                <div key={`${table.title}-${tableIndex}`}>
-                  {table.title ? <h3 className="mb-2 text-sm font-semibold">{table.title}</h3> : null}
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full text-sm">
-                      <thead>
-                        <tr className="border-b border-border text-xs uppercase tracking-wide text-muted">
-                          {table.columns.map((column) => (
-                            <th
-                              key={column}
-                              className={`px-3 py-2 font-medium ${column === table.columns[1] ? "text-left" : "text-center"}`}
-                            >
-                              {column}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {table.rows.map((row, index) => (
-                          <tr key={`${row[1]}-${index}`} className="hover:bg-surface/50">
-                            {row.map((cell, cellIndex) => (
-                              <td
-                                key={`${table.columns[cellIndex]}-${cellIndex}`}
-                                className={`px-3 py-2 ${
-                                  cellIndex === 1 ? "text-left font-medium" : "text-center font-mono text-xs tabular-nums"
-                                }`}
-                              >
-                                {cell || "—"}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              ))}
-            </div>
-            {game.bouts.length > 0 ? (
-              <ul className="mt-4 space-y-2">
-                {game.bouts.map((bout, index) => (
-                  <li key={`${bout.label}-${index}`} className="text-sm">
-                    <span className="font-mono text-xs text-muted">{bout.label}</span>
-                    <span className="mx-2">{boutLine(bout)}</span>
-                    {bout.status ? <span className="text-xs text-muted">{bout.status}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </section>
-        );
-      })}
+      {game ? <GamePanel game={game} /> : null}
     </div>
   );
 }

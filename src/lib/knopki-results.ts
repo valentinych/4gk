@@ -23,6 +23,10 @@ export interface KnopkiPlayer {
 export interface KnopkiBout {
   label: string;
   status: string;
+  /** Host, hall, or table from SCHEDULE. Empty when the sheet has no room. */
+  hall: string;
+  /** Round, group, or bracket heading. */
+  round: string;
   players: KnopkiPlayer[];
 }
 
@@ -95,6 +99,111 @@ function isWaiting(status: string): boolean {
     text.includes("ждём") ||
     text.includes("ждем")
   );
+}
+
+const HALL_HEADERS = new Set(["зал", "ведущий", "хост", "стол", "комната", "площадка"]);
+
+/** Used only when the ЭК sheet names the host and not the room. */
+const EK_VENUE_BY_HOST: Record<string, string> = {
+  валерий: "Переговорка",
+  александра: "Коворкинг",
+  руслан: "Зал",
+};
+
+function hallColumn(header: string[]): number {
+  return header.findIndex((cell) => HALL_HEADERS.has(clean(cell).toLowerCase()));
+}
+
+function isVenue(value: string): boolean {
+  const text = clean(value).toLowerCase();
+  return /^(переговорка|коворкинг|зал|комната|холл|кабинет|площадка|аудитория|фойе)(?:\s+\d+)?$/.test(text);
+}
+
+/** «Валерий / Переговорка» or «Валерий/Переговорка» → «Имя / Площадка». */
+function normalizeHallLabel(value: string): string {
+  const text = clean(value);
+  if (!text.includes("/")) return text;
+  const parts = text.split(/\s*\/\s*/).map((part) => clean(part)).filter(Boolean);
+  if (parts.length < 2) return text;
+  return `${parts[0]} / ${parts.slice(1).join(" / ")}`;
+}
+
+function pairHostAndVenue(name: string, venue: string): string {
+  const host = clean(name);
+  const room = clean(venue);
+  if (host.includes("/")) return normalizeHallLabel(host);
+  if (host && room) return `${host} / ${room}`;
+  return host || room;
+}
+
+/** Host above a bout column: a person, or «Имя / Площадка», not a status or seed. */
+function isHostName(value: string): boolean {
+  const text = clean(value);
+  if (!isRealName(text) || text.length > 80 || isVenue(text)) return false;
+  if (/^[ESTI]\d+$/i.test(text)) return false;
+  if (/^(раунд|финал|тур|этап|группа|очки|бой|места|корзина|сыграно|ведущий)\b/i.test(text)) return false;
+  if (/не начат|ожидан|ждём|ждем|из\s+\d+/i.test(text)) return false;
+  return true;
+}
+
+/**
+ * Cells closest to the bout row first.
+ * Same cell «Имя / Площадка», or the name with the room on the next row.
+ * Bare ЭК hosts fall back to the known rooms only when the sheet has no room.
+ */
+function ekHallFromCells(cells: string[]): string {
+  const withSlash = cells.find((cell) => cell.includes("/"));
+  if (withSlash) return normalizeHallLabel(withSlash);
+  if (cells.length >= 2) {
+    const closer = cells[0] ?? "";
+    const farther = cells[1] ?? "";
+    if (isVenue(closer) && !isVenue(farther)) return pairHostAndVenue(farther, closer);
+    if (isVenue(farther) && !isVenue(closer)) return pairHostAndVenue(closer, farther);
+  }
+  const only = cells[0] ?? "";
+  if (!only) return "";
+  const mapped = EK_VENUE_BY_HOST[only.toLowerCase()];
+  if (mapped) return `${only} / ${mapped}`;
+  return only;
+}
+
+function ekHallAt(rows: string[][], boutRow: number, col: number): string {
+  const cells: string[] = [];
+  for (let i = boutRow - 1; i >= Math.max(0, boutRow - 3); i--) {
+    const cell = clean(rows[i]?.[col] ?? "");
+    if (!cell) continue;
+    if (/не начат|ожидан|ждём|ждем/i.test(cell) || /^(раунд|финал)\b/i.test(cell)) break;
+    if (/^E\d+$/.test(cell)) break;
+    cells.push(cell);
+    if (cells.length === 2) break;
+  }
+  return ekHallFromCells(cells);
+}
+
+function hostAndTable(hostCell: string, underCell: string, table: string): string {
+  const raw = clean(hostCell);
+  if (!raw || raw.toLowerCase() === "ведущий") return table;
+  let host = raw.includes("/") ? normalizeHallLabel(raw) : raw;
+  if (!raw.includes("/") && isVenue(underCell)) host = `${host} / ${clean(underCell)}`;
+  else if (!raw.includes("/") && !isHostName(raw)) return table;
+  return [host, table].filter(Boolean).join(" · ");
+}
+
+function groupKey(label: string): string {
+  const head = clean(label).split("/")[0] ?? "";
+  return clean(head).replace(/^группа\s+/i, "");
+}
+
+/** Keep a bout once someone real is known, or once it has left the waiting list. */
+function publishBout(bout: KnopkiBout): KnopkiBout | null {
+  const named = bout.players.filter((player) => clean(player.name));
+  const real = named.filter((player) => isRealName(player.name));
+  if (!real.length && isWaiting(bout.status)) return null;
+  if (real.length === 1 && !real[0].score) {
+    const shared = named.find((player) => player.score)?.score ?? "";
+    if (shared) real[0] = { name: real[0].name, score: shared };
+  }
+  return { ...bout, players: real };
 }
 
 function sheetUrl(id: string): string {
@@ -243,12 +352,18 @@ export function tablesFromGrid(rows: string[][]): KnopkiTable[] {
 
 function parseEkBouts(rows: string[][]): KnopkiBout[] {
   const bouts: KnopkiBout[] = [];
+  const hallByCol = new Map<number, string>();
   for (let r = 0; r < rows.length; r++) {
     const row = rows[r] ?? [];
     const cols = row
       .map((cell, index) => ({ cell: clean(cell), index }))
       .filter((item) => item.index < 4 && /^E\d+$/.test(item.cell));
     if (cols.length < 2) continue;
+
+    for (const col of cols) {
+      const hall = ekHallAt(rows, r, col.index);
+      if (hall) hallByCol.set(col.index, hall);
+    }
 
     const teamRows: string[][] = [];
     let statusRow = -1;
@@ -271,19 +386,51 @@ function parseEkBouts(rows: string[][]): KnopkiBout[] {
         .filter(Boolean)
         .map((name) => ({ name, score: "" }));
       const status = clean(rows[statusRow]?.[col.index] ?? "");
-      if (!players.some((player) => isRealName(player.name))) continue;
-      if (isWaiting(status) && players.every((player) => !isRealName(player.name))) continue;
-      bouts.push({
-        label: round ? `${round} · ${col.cell}` : col.cell,
+      const bout = publishBout({
+        label: col.cell,
         status,
-        players: players.filter((player) => isRealName(player.name)),
+        hall: hallByCol.get(col.index) ?? "",
+        round,
+        players,
       });
+      if (bout) bouts.push(bout);
     }
   }
   return bouts;
 }
 
-function parsePairBouts(rows: string[][]): KnopkiBout[] {
+/** «Ведущий» row plus «Группа A» under T1, T2, … — group name → «Юрий · T1». */
+function troikaHalls(rows: string[][]): Map<string, string> {
+  const hostRow = rows.findIndex((row) => clean(row[0]).toLowerCase() === "ведущий");
+  const hosts = hostRow >= 0 ? (rows[hostRow] ?? []).map(clean) : [];
+  const under = hostRow >= 0 ? (rows[hostRow + 1] ?? []).map(clean) : [];
+  const halls = new Map<string, string>();
+  for (let r = 0; r < rows.length; r++) {
+    const row = (rows[r] ?? []).map(clean);
+    if (row[0].toLowerCase() !== "группа") continue;
+    const groups = row
+      .map((cell, index) => ({ cell, index }))
+      .filter((item) => item.index > 0 && /^группа\s+\S/i.test(item.cell));
+    if (groups.length < 2) continue;
+    let tables: string[] = [];
+    for (let i = r - 1; i >= Math.max(0, r - 3); i--) {
+      const prev = (rows[i] ?? []).map(clean);
+      if (prev.some((cell) => /^T\d+$/i.test(cell))) {
+        tables = prev;
+        break;
+      }
+    }
+    for (const group of groups) {
+      const name = group.cell.replace(/^группа\s+/i, "").trim();
+      const table = /^T\d+$/i.test(tables[group.index] ?? "") ? tables[group.index] : "";
+      const hall = hostAndTable(hosts[group.index] ?? "", under[group.index] ?? "", table);
+      if (name && hall) halls.set(name.toLowerCase(), hall);
+    }
+  }
+  return halls;
+}
+
+function parsePairBouts(rows: string[][], halls: Map<string, string>): KnopkiBout[] {
   const bouts: KnopkiBout[] = [];
   for (let r = 0; r < rows.length; r++) {
     const header = (rows[r] ?? []).map(clean);
@@ -292,6 +439,13 @@ function parsePairBouts(rows: string[][]): KnopkiBout[] {
     const score = header.indexOf("Счёт");
     if (red < 0 || white < 0 || score < 0) continue;
     const statusCol = header.findIndex((cell) => cell === "Статус" || cell === "Победитель");
+    const roomCol = hallColumn(header);
+    const prev = (rows[r - 1] ?? []).map(clean);
+    const sectionTable = prev.find((cell) => /^T\d+$/i.test(cell)) ?? "";
+    const sectionRound =
+      prev.find((cell) => cell && !/^T\d+$/i.test(cell) && !/^встречи$/i.test(cell)) ?? "";
+    const places = header[0] === "Места";
+
     for (let i = r + 1; i < rows.length; i++) {
       const line = (rows[i] ?? []).map(clean);
       if (line.includes("Красные") && line.includes("Белые")) break;
@@ -302,18 +456,39 @@ function parsePairBouts(rows: string[][]): KnopkiBout[] {
         continue;
       }
       const status = statusCol >= 0 ? line[statusCol] ?? "" : "";
-      if (!isRealName(left) && !isRealName(right)) continue;
-      const players: KnopkiPlayer[] = [];
-      if (isRealName(left)) players.push({ name: left, score: line[score] ?? "" });
-      if (isRealName(right)) players.push({ name: right, score: "" });
-      bouts.push({
-        label: line[0] ?? "",
+      const label = line[0] ?? "";
+      const key = groupKey(label);
+      const mapped = key ? (halls.get(key.toLowerCase()) ?? "") : "";
+      const explicit = roomCol >= 0 ? normalizeHallLabel(line[roomCol] ?? "") : "";
+      const hall = explicit || mapped || (places ? sectionTable : "");
+      const round = mapped ? `Группа ${key}` : places ? sectionRound || "Финал" : "";
+      const bout = publishBout({
+        label,
         status,
-        players,
+        hall,
+        round,
+        players: [
+          ...(left ? [{ name: left, score: line[score] ?? "" }] : []),
+          ...(right ? [{ name: right, score: "" }] : []),
+        ],
       });
+      if (bout) bouts.push(bout);
     }
   }
   return bouts;
+}
+
+function spinnerRound(header: string[], line: string[]): string {
+  const tour = header.indexOf("Тур");
+  if (tour >= 0 && line[tour]) return `Тур ${line[tour]}`;
+  const places = header.indexOf("Места");
+  if (places >= 0 && line[places]) return `Места ${line[places]}`;
+  const round = header.indexOf("Раунд");
+  if (round >= 0 && line[round]) {
+    const text = line[round];
+    return /^(раунд|финал|тур)/i.test(text) ? text : `Раунд ${text}`;
+  }
+  return "";
 }
 
 function parseSpinnerBouts(rows: string[][]): KnopkiBout[] {
@@ -323,6 +498,7 @@ function parseSpinnerBouts(rows: string[][]): KnopkiBout[] {
     if (!header.includes("Спиннер 1") || !header.includes("Статус")) continue;
     const statusCol = header.indexOf("Статус");
     const boutCol = header.indexOf("Бой");
+    const roomCol = hallColumn(header);
     const nameCols = header
       .map((cell, index) => ({ cell, index }))
       .filter((item) => /^Спиннер\s*\d+$/.test(item.cell));
@@ -334,20 +510,24 @@ function parseSpinnerBouts(rows: string[][]): KnopkiBout[] {
         if (line.every((cell) => !cell)) break;
         continue;
       }
-      const players = nameCols
-        .map((col) => ({
-          name: line[col.index] ?? "",
-          score: line[col.index + 1] ?? "",
-        }))
-        .filter((player) => isRealName(player.name));
-      if (!players.length) continue;
-      bouts.push({ label: id, status: line[statusCol] ?? "", players });
+      const players = nameCols.map((col) => ({
+        name: line[col.index] ?? "",
+        score: line[col.index + 1] ?? "",
+      }));
+      const bout = publishBout({
+        label: id,
+        status: line[statusCol] ?? "",
+        hall: roomCol >= 0 ? normalizeHallLabel(line[roomCol] ?? "") : "",
+        round: spinnerRound(header, line),
+        players,
+      });
+      if (bout) bouts.push(bout);
     }
   }
   return bouts;
 }
 
-function parseTroikaRosters(rows: string[][]): KnopkiRoster[] {
+function parseTroikaRosters(rows: string[][], halls: Map<string, string>): KnopkiRoster[] {
   const rosters: KnopkiRoster[] = [];
   for (let r = 0; r < rows.length; r++) {
     const header = (rows[r] ?? []).map(clean);
@@ -373,38 +553,72 @@ function parseTroikaRosters(rows: string[][]): KnopkiRoster[] {
       const names = members[idx].filter(isRealName);
       if (!names.length) return;
       const note = noteRow >= 0 ? clean(rows[noteRow]?.[col.index] ?? "") : "";
-      rosters.push({
-        title: stage ? `${stage} · ${col.cell}` : col.cell,
-        note,
-        names,
-      });
+      const key = col.cell.replace(/^группа\s+/i, "").trim().toLowerCase();
+      const hall = halls.get(key) ?? "";
+      const title = hall ? `${hall} · ${col.cell}` : stage ? `${stage} · ${col.cell}` : col.cell;
+      rosters.push({ title, note, names });
     });
   }
   return rosters;
 }
 
-const ISI_PUBLIC_COLUMNS = new Set([
-  "место",
-  "игрок",
-  "статус",
-  "боёв",
-  "поражений",
-  "счёт",
-  "счет",
-  "место в бою",
-  "следующий",
-]);
+const RANK_COLUMNS: Record<KnopkiGameId, Set<string>> = {
+  ek: new Set(["место", "команда", "бои", "боёв", "очки", "бонус", "итого"]),
+  troika: new Set([
+    "место",
+    "команда",
+    "и",
+    "в",
+    "н",
+    "п",
+    "забито",
+    "проп.",
+    "пропущено",
+    "разн.",
+    "разница",
+    "очки",
+  ]),
+  sks: new Set([
+    "место",
+    "спиннер",
+    "и",
+    "в",
+    "н",
+    "п",
+    "забито",
+    "проп.",
+    "пропущено",
+    "разн.",
+    "разница",
+    "очки",
+    "счёт",
+    "счет",
+    "бой",
+  ]),
+  isi: new Set([
+    "место",
+    "игрок",
+    "статус",
+    "боёв",
+    "поражений",
+    "счёт",
+    "счет",
+    "место в бою",
+    "следующий",
+  ]),
+};
 
-function narrowIsiRank(tables: KnopkiTable[]): KnopkiTable[] {
+function narrowRank(id: KnopkiGameId, tables: KnopkiTable[]): KnopkiTable[] {
+  const allow = RANK_COLUMNS[id];
   return tables.flatMap((table) => {
     const keep = table.columns
       .map((column, index) => ({ column, index }))
       .filter((item) => {
         const label = clean(item.column);
         if (!label || /tbd/i.test(label) || label.startsWith("№")) return false;
-        return ISI_PUBLIC_COLUMNS.has(label.toLowerCase());
+        return allow.has(label.toLowerCase());
       });
-    if (keep.length < 2) return [];
+    if (!keep.some((item) => NAME_HEADERS.has(clean(item.column).toLowerCase()))) return [];
     return [
       {
         title: table.title,
@@ -423,6 +637,8 @@ function parseIsiSchedule(rows: string[][]): KnopkiBout[] {
     const statusCol = header.indexOf("Статус");
     const roundCol = header.indexOf("Раунд");
     if (boutCol < 0 || statusCol < 0) continue;
+    const roomCol = hallColumn(header);
+    const gridCol = header.indexOf("Сетка");
     const playerCols: { name: number; score: number }[] = [];
     for (let c = 0; c < header.length; c++) {
       if (/^Игрок\s+\d+$/.test(header[c]) && header[c + 1] === "Счёт") {
@@ -436,13 +652,26 @@ function parseIsiSchedule(rows: string[][]): KnopkiBout[] {
       if (line[boutCol] === "Бой" && line.includes("Игрок 1")) break;
       const id = line[boutCol] ?? "";
       if (!/^I\d+$/i.test(id)) continue;
-      const players = playerCols
-        .map((col) => ({ name: line[col.name] ?? "", score: line[col.score] ?? "" }))
-        .filter((player) => isRealName(player.name));
-      if (!players.length) continue;
-      const round = roundCol >= 0 ? (line[roundCol] ?? "") : "";
-      const label = !round ? id : /^(раунд|финал)/i.test(round) ? `${round} · ${id}` : `Раунд ${round} · ${id}`;
-      bouts.push({ label, status: line[statusCol] ?? "", players });
+      const players = playerCols.map((col) => ({
+        name: line[col.name] ?? "",
+        score: line[col.score] ?? "",
+      }));
+      const roundNum = roundCol >= 0 ? (line[roundCol] ?? "") : "";
+      const bracket = gridCol >= 0 ? (line[gridCol] ?? "") : "";
+      const round = [
+        !roundNum ? "" : /^(раунд|финал)/i.test(roundNum) ? roundNum : `Раунд ${roundNum}`,
+        !bracket ? "" : /сетк/i.test(bracket) ? bracket : `${bracket} сетка`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const bout = publishBout({
+        label: id,
+        status: line[statusCol] ?? "",
+        hall: roomCol >= 0 ? normalizeHallLabel(line[roomCol] ?? "") : "",
+        round,
+        players,
+      });
+      if (bout) bouts.push(bout);
     }
   }
   return bouts;
@@ -516,19 +745,16 @@ async function loadGame(file: { name: string; id: string } | undefined, spec: (t
     const rankRows = rank ? await readSheet(file.id, rank.gid) : [];
     const scheduleRows = schedule ? await readSheet(file.id, schedule.gid) : [];
     game.progress = progressLines([...rankRows, ...scheduleRows]);
-    game.tables = tablesFromGrid(rankRows);
+    game.tables = narrowRank(spec.id, tablesFromGrid(rankRows));
 
     if (spec.id === "ek") game.bouts = parseEkBouts(scheduleRows);
     if (spec.id === "troika") {
-      game.rosters = parseTroikaRosters(scheduleRows);
-      game.bouts = parsePairBouts(scheduleRows);
+      const halls = troikaHalls(scheduleRows);
+      game.rosters = parseTroikaRosters(scheduleRows, halls);
+      game.bouts = parsePairBouts(scheduleRows, halls);
     }
     if (spec.id === "sks") game.bouts = parseSpinnerBouts(scheduleRows);
-
-    if (spec.id === "isi") {
-      game.tables = narrowIsiRank(game.tables);
-      game.bouts = parseIsiSchedule(scheduleRows);
-    }
+    if (spec.id === "isi") game.bouts = parseIsiSchedule(scheduleRows);
 
     if (spec.id === "isi" && !rank && !game.tables.length) {
       const protocols = tabs.filter((tab) => /^I\d+$/i.test(tab.name));

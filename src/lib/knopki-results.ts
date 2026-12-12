@@ -111,7 +111,11 @@ const EK_VENUE_BY_HOST: Record<string, string> = {
 };
 
 function hallColumn(header: string[]): number {
-  return header.findIndex((cell) => HALL_HEADERS.has(clean(cell).toLowerCase()));
+  return header.findIndex((cell) => {
+    const label = clean(cell).toLowerCase();
+    // «Площадка / ведущий» on the СКС schedule, or a plain «Зал» column.
+    return HALL_HEADERS.has(label) || label.includes("площадк");
+  });
 }
 
 function isVenue(value: string): boolean {

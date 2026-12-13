@@ -58,6 +58,70 @@ function groupBouts(bouts: KnopkiBout[]): { hall: string; rounds: { round: strin
   return groups;
 }
 
+function heatNumber(round: string): number {
+  const match = round.match(/Заход\s+(\d+)/);
+  return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+}
+
+function heatTitle(round: string): string {
+  return round.match(/Заход\s+\d+/)?.[0] ?? "";
+}
+
+/** Round text after the heat, e.g. «Раунд 1» from «Заход 1 · Раунд 1». */
+function roundAside(round: string): string {
+  return round.replace(/^Заход\s+\d+\s*·\s*/, "").trim();
+}
+
+function groupIsiByHeat(bouts: KnopkiBout[]): { title: string; bouts: KnopkiBout[] }[] {
+  const ordered = bouts
+    .map((bout, index) => ({ bout, index }))
+    .sort((a, b) => heatNumber(a.bout.round) - heatNumber(b.bout.round) || a.index - b.index)
+    .map((item) => item.bout);
+  const groups: { title: string; bouts: KnopkiBout[] }[] = [];
+  for (const bout of ordered) {
+    const title = heatTitle(bout.round) || "Расписание";
+    const last = groups[groups.length - 1];
+    if (last?.title === title) last.bouts.push(bout);
+    else groups.push({ title, bouts: [bout] });
+  }
+  return groups;
+}
+
+function BoutLine({ bout, aside }: { bout: KnopkiBout; aside?: string }) {
+  const line = boutLine(bout);
+  const note = [aside, bout.status].filter(Boolean).join(" · ");
+  return (
+    <li className="text-sm">
+      {bout.hall ? <span className="font-medium">{bout.hall} · </span> : null}
+      <span className="font-mono text-xs text-muted">{bout.label}</span>
+      {line ? <span className="mx-2">{line}</span> : null}
+      {note ? <span className="text-xs text-muted">{note}</span> : null}
+    </li>
+  );
+}
+
+function IsiHeatGroups({ bouts }: { bouts: KnopkiBout[] }) {
+  return (
+    <div className="space-y-4">
+      {groupIsiByHeat(bouts).map((group) => {
+        const asides = [...new Set(group.bouts.map((bout) => roundAside(bout.round)).filter(Boolean))];
+        const shared = asides.length === 1 ? asides[0] : "";
+        return (
+          <div key={group.title}>
+            <h4 className="mb-2 text-sm font-semibold">{group.title}</h4>
+            {shared ? <p className="mb-1 text-xs font-medium text-muted">{shared}</p> : null}
+            <ul className="space-y-2">
+              {group.bouts.map((bout, index) => (
+                <BoutLine key={`${bout.label}-${index}`} bout={bout} aside={shared ? "" : roundAside(bout.round)} />
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function BoutGroups({ bouts }: { bouts: KnopkiBout[] }) {
   return (
     <div className="space-y-4">
@@ -72,17 +136,9 @@ function BoutGroups({ bouts }: { bouts: KnopkiBout[] }) {
                 </p>
               ) : null}
               <ul className="space-y-2">
-                {round.bouts.map((bout, index) => {
-                  const line = boutLine(bout);
-                  return (
-                    <li key={`${bout.hall}-${bout.label}-${index}`} className="text-sm">
-                      {bout.hall ? <span className="font-medium">{bout.hall} · </span> : null}
-                      <span className="font-mono text-xs text-muted">{bout.label}</span>
-                      {line ? <span className="mx-2">{line}</span> : null}
-                      {bout.status ? <span className="text-xs text-muted">{bout.status}</span> : null}
-                    </li>
-                  );
-                })}
+                {round.bouts.map((bout, index) => (
+                  <BoutLine key={`${bout.hall}-${bout.label}-${index}`} bout={bout} />
+                ))}
               </ul>
             </div>
           ))}
@@ -182,7 +238,9 @@ function GamePanel({ game }: { game: KnopkiGame }) {
                   ))}
                 </ul>
               ) : null}
-              {game.bouts.length > 0 ? <BoutGroups bouts={game.bouts} /> : null}
+              {game.bouts.length > 0 ? (
+                game.id === "isi" ? <IsiHeatGroups bouts={game.bouts} /> : <BoutGroups bouts={game.bouts} />
+              ) : null}
             </>
           ) : (
             <p className="text-sm text-muted">Расписание появится с жеребьёвкой</p>

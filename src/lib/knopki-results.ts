@@ -1,7 +1,10 @@
 import { parseCsv } from "@/lib/google-sheets";
 
-/** Public folder with the live workbooks: ЭК, ТР, СКС, ИСИ. */
+/** Public folder with the live workbooks: ЭК, ТР, СКС. ИСИ is pinned below. */
 export const KNOPKI_FOLDER_ID = "10VofT_OguJm1WD4MbOqLwSeFlGNFwQ8e";
+
+/** ISI workbook. Not taken from the folder, so an older copy cannot replace it. */
+const ISI_FILE_ID = "1-M7ZfO0O4gqDkU181neQmUhn9OMgPBk81NpYXAF4BoA";
 
 export const KNOPKI_REFRESH_SECONDS = 20;
 
@@ -689,9 +692,6 @@ function narrowRank(id: KnopkiGameId, tables: KnopkiTable[]): KnopkiTable[] {
   });
 }
 
-/** ISI venue grid (ПЛОЩАДКИ). gid is stable; the tab title is not. */
-const ISI_VENUES_GID = "1811111088";
-
 function isIsiVenueHeader(cell: string): boolean {
   const text = clean(cell);
   if (!text.includes("/") || text.includes("·") || text.length > 48) return false;
@@ -870,10 +870,7 @@ async function loadGame(file: { name: string; id: string } | undefined, spec: (t
     const byName = new Map(tabs.map((tab) => [tab.name, tab]));
     const rank = byName.get("RANK");
     const schedule = byName.get("SCHEDULE");
-    const isiVenues =
-      spec.id === "isi"
-        ? (tabs.find((tab) => tab.gid === ISI_VENUES_GID) ?? byName.get("ПЛОЩАДКИ") ?? schedule)
-        : undefined;
+    const isiVenues = spec.id === "isi" ? (byName.get("ПЛОЩАДКИ") ?? schedule) : undefined;
     const rankRows = rank ? await readSheet(file.id, rank.gid) : [];
     const scheduleRows = isiVenues
       ? await readQuotedSheet(file.id, isiVenues.gid)
@@ -930,7 +927,10 @@ export async function loadKnopkiResults(): Promise<KnopkiResults> {
 
   const games = await Promise.all(
     GAMES.map((spec) => {
-      const file = files.find((item) => spec.match(item.name.trim().toLowerCase()));
+      const file =
+        spec.id === "isi"
+          ? { name: "ИСИ", id: ISI_FILE_ID }
+          : files.find((item) => spec.match(item.name.trim().toLowerCase()));
       return loadGame(file, spec);
     }),
   );

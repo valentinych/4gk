@@ -8,6 +8,7 @@ import {
   type KnopkiGame,
   type KnopkiGameId,
   type KnopkiResults,
+  type KnopkiTable,
 } from "@/lib/knopki-results";
 
 const TAB_LABEL: Record<KnopkiGameId, string> = {
@@ -17,8 +18,45 @@ const TAB_LABEL: Record<KnopkiGameId, string> = {
   isi: "ИСИ",
 };
 
+type BoardTab = "results" | KnopkiGameId;
+
+const SECTION_ORDER: KnopkiGameId[] = ["ek", "troika", "sks", "isi"];
+
 function isGameId(value: string): value is KnopkiGameId {
   return value === "ek" || value === "troika" || value === "sks" || value === "isi";
+}
+
+function tabFromHash(hash: string): BoardTab | null {
+  const id = hash.replace(/^#/, "").toLowerCase();
+  if (!id || id === "results" || id === "rank") return "results";
+  if (isGameId(id)) return id;
+  return null;
+}
+
+function isPlaceholderName(value: string): boolean {
+  const name = value.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  if (!name) return true;
+  return /^(tbd\b|место\s*\d+)/i.test(name);
+}
+
+function placeNumber(value: string): number {
+  const text = value.trim().replace(",", ".");
+  if (!text) return Number.POSITIVE_INFINITY;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
+}
+
+function rankedRows(table: KnopkiTable): string[][] {
+  const nameIndex = table.columns.findIndex((column) =>
+    ["команда", "спиннер", "игрок"].includes(column.toLowerCase()),
+  );
+  const placeIndex = table.columns.findIndex((column) => column.toLowerCase() === "место");
+  const kept = nameIndex < 0 ? table.rows : table.rows.filter((row) => !isPlaceholderName(row[nameIndex] ?? ""));
+  if (placeIndex < 0) return kept;
+  return kept
+    .map((row, index) => ({ row, index }))
+    .sort((a, b) => placeNumber(a.row[placeIndex] ?? "") - placeNumber(b.row[placeIndex] ?? "") || a.index - b.index)
+    .map((item) => item.row);
 }
 
 function isResults(data: unknown): data is KnopkiResults {
@@ -148,6 +186,76 @@ function BoutGroups({ bouts }: { bouts: KnopkiBout[] }) {
   );
 }
 
+function RankTable({ table }: { table: KnopkiTable }) {
+  return (
+    <div>
+      {table.title ? <h4 className="mb-2 text-sm font-semibold">{table.title}</h4> : null}
+      <div className="overflow-x-auto">
+        <table className="min-w-full text-sm">
+          <thead>
+            <tr className="border-b border-border text-xs uppercase tracking-wide text-muted">
+              {table.columns.map((column) => (
+                <th
+                  key={column}
+                  className={`px-3 py-2 font-medium ${column === table.columns[1] ? "text-left" : "text-center"}`}
+                >
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {table.rows.map((row, index) => (
+              <tr key={`${row[1]}-${index}`} className="hover:bg-surface/50">
+                {row.map((cell, cellIndex) => (
+                  <td
+                    key={`${table.columns[cellIndex]}-${cellIndex}`}
+                    className={`px-3 py-2 ${
+                      cellIndex === 1 ? "text-left font-medium" : "text-center font-mono text-xs tabular-nums"
+                    }`}
+                  >
+                    {cell || "—"}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function ResultsPanel({ games }: { games: KnopkiGame[] }) {
+  const ordered = SECTION_ORDER.flatMap((id) => {
+    const game = games.find((item) => item.id === id);
+    return game ? [game] : [];
+  });
+  return (
+    <div id="knopki-results" role="tabpanel" aria-labelledby="knopki-tab-results" className="space-y-4">
+      {ordered.map((game) => {
+        const tables = game.tables
+          .map((table) => ({ ...table, rows: rankedRows(table) }))
+          .filter((table) => table.rows.length > 0);
+        return (
+          <section key={game.id} className="rounded-xl border border-border bg-surface p-4 sm:p-5">
+            <h2 className="mb-3 text-base font-bold">{game.title}</h2>
+            {game.error ? <p className="text-sm text-muted">{game.error}</p> : null}
+            {!game.error && tables.length > 0 ? (
+              <div className="space-y-4">
+                {tables.map((table, index) => (
+                  <RankTable key={`${table.title}-${index}`} table={table} />
+                ))}
+              </div>
+            ) : null}
+            {!game.error && tables.length === 0 ? <p className="text-sm text-muted">Пока нет результатов</p> : null}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 function GamePanel({ game }: { game: KnopkiGame }) {
   const hasSchedule = game.rosters.length > 0 || game.bouts.length > 0;
   return (
@@ -183,41 +291,7 @@ function GamePanel({ game }: { game: KnopkiGame }) {
           {game.tables.length > 0 ? (
             <div className="space-y-4">
               {game.tables.map((table, tableIndex) => (
-                <div key={`${table.title}-${tableIndex}`}>
-                  {table.title ? <h4 className="mb-2 text-sm font-semibold">{table.title}</h4> : null}
-                  <div className="overflow-x-auto">
-                    <table className="min-w-full text-sm">
-                      <thead>
-                        <tr className="border-b border-border text-xs uppercase tracking-wide text-muted">
-                          {table.columns.map((column) => (
-                            <th
-                              key={column}
-                              className={`px-3 py-2 font-medium ${column === table.columns[1] ? "text-left" : "text-center"}`}
-                            >
-                              {column}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {table.rows.map((row, index) => (
-                          <tr key={`${row[1]}-${index}`} className="hover:bg-surface/50">
-                            {row.map((cell, cellIndex) => (
-                              <td
-                                key={`${table.columns[cellIndex]}-${cellIndex}`}
-                                className={`px-3 py-2 ${
-                                  cellIndex === 1 ? "text-left font-medium" : "text-center font-mono text-xs tabular-nums"
-                                }`}
-                              >
-                                {cell || "—"}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                <RankTable key={`${table.title}-${tableIndex}`} table={table} />
               ))}
             </div>
           ) : (
@@ -253,14 +327,14 @@ function GamePanel({ game }: { game: KnopkiGame }) {
 
 export function KnopkiBoard({ initial }: { initial: KnopkiResults }) {
   const [results, setResults] = useState(initial);
-  const [tab, setTab] = useState<KnopkiGameId>("ek");
+  const [tab, setTab] = useState<BoardTab>("results");
   const [secondsLeft, setSecondsLeft] = useState(KNOPKI_REFRESH_SECONDS);
   const [refreshFailed, setRefreshFailed] = useState(false);
 
   useEffect(() => {
     const readHash = () => {
-      const id = window.location.hash.replace(/^#/, "");
-      if (isGameId(id)) setTab(id);
+      const next = tabFromHash(window.location.hash);
+      if (next) setTab(next);
     };
     readHash();
     window.addEventListener("hashchange", readHash);
@@ -305,36 +379,41 @@ export function KnopkiBoard({ initial }: { initial: KnopkiResults }) {
     };
   }, []);
 
-  function select(id: KnopkiGameId) {
+  function select(id: BoardTab) {
     setTab(id);
     const next = `${window.location.pathname}${window.location.search}#${id}`;
     window.history.replaceState(null, "", next);
   }
 
+  const tabs: { id: BoardTab; label: string; aria: string }[] = [
+    { id: "results", label: "Результаты", aria: "Ранжированные результаты" },
+    ...results.games.map((item) => ({ id: item.id, label: TAB_LABEL[item.id], aria: item.title })),
+  ];
+
   function onTabsKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    const index = results.games.findIndex((game) => game.id === tab);
+    const index = tabs.findIndex((item) => item.id === tab);
     if (index < 0) return;
     let next = index;
-    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % results.games.length;
-    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + results.games.length) % results.games.length;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + tabs.length) % tabs.length;
     else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = results.games.length - 1;
+    else if (event.key === "End") next = tabs.length - 1;
     else return;
     event.preventDefault();
-    const id = results.games[next]?.id;
+    const id = tabs[next]?.id;
     if (!id) return;
     select(id);
     document.getElementById(`knopki-tab-${id}`)?.focus();
   }
 
-  const game = results.games.find((item) => item.id === tab) ?? results.games[0];
+  const game = tab === "results" ? null : (results.games.find((item) => item.id === tab) ?? null);
 
   return (
     <div id="page-knopki-board" className="space-y-4">
       <div className="sticky top-14 z-30 -mx-4 border-b border-border bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6">
-        <div role="tablist" aria-label="Игры" className="flex gap-2 overflow-x-auto" onKeyDown={onTabsKeyDown}>
-          {results.games.map((item) => {
-            const selected = item.id === game?.id;
+        <div role="tablist" aria-label="Разделы" className="flex gap-2 overflow-x-auto" onKeyDown={onTabsKeyDown}>
+          {tabs.map((item) => {
+            const selected = item.id === tab;
             return (
               <button
                 key={item.id}
@@ -342,15 +421,15 @@ export function KnopkiBoard({ initial }: { initial: KnopkiResults }) {
                 type="button"
                 role="tab"
                 aria-selected={selected}
-                aria-controls={`knopki-${item.id}`}
-                aria-label={item.title}
+                aria-controls={item.id === "results" ? "knopki-results" : `knopki-${item.id}`}
+                aria-label={item.aria}
                 tabIndex={selected ? 0 : -1}
                 onClick={() => select(item.id)}
                 className={`min-h-11 shrink-0 rounded-lg px-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${
                   selected ? "bg-foreground text-background" : "bg-surface text-muted"
                 }`}
               >
-                {TAB_LABEL[item.id]}
+                {item.label}
               </button>
             );
           })}
@@ -359,6 +438,7 @@ export function KnopkiBoard({ initial }: { initial: KnopkiResults }) {
       <p className="text-sm text-muted tabular-nums">
         Обновление через {secondsLeft} с{refreshFailed ? " · не удалось" : ""}
       </p>
+      {tab === "results" ? <ResultsPanel games={results.games} /> : null}
       {game ? <GamePanel game={game} /> : null}
     </div>
   );

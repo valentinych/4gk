@@ -102,7 +102,7 @@ export interface ParsedTour {
 export interface MicroMatchesData {
   leagues: ParsedLeague[];
   /**
-   * Every team, league order then division place.
+   * Every team, ordered by overall points (then place, then team id).
    * Cells and О/В/Н/П come from `standings.overall` (cross-league included).
    */
   overall: {
@@ -211,24 +211,33 @@ function adaptTournament(data: ApiTournament): MicroMatchesData {
     });
   }
 
-  const overallOrder = leagues.flatMap((league) => league.teamOrder);
-  const overallTeams: OverallTeam[] = leagues.flatMap((league) =>
-    league.teamOrder.map((id) => {
-      const divisionRow = rowById.get(id)!;
-      // Division micromatches omit other leagues. The combined row has every pair.
-      const row = overallById.get(id) ?? divisionRow;
-      return {
-        id: divisionRow.team_id,
-        name: divisionRow.team_name,
-        league: league.name,
-        pts: row.points,
-        w: row.wins,
-        d: row.draws,
-        l: row.losses,
-        results: overallOrder.map((opponentId) => cellScore(row, opponentId)),
-      };
-    }),
-  );
+  const leagueByTeam = new Map<number, string>();
+  for (const league of leagues) {
+    for (const id of league.teamOrder) leagueByTeam.set(id, league.name);
+  }
+  // Same points the combined table shows; place then team id matches a single league.
+  const overallOrder = leagues
+    .flatMap((league) => league.teamOrder)
+    .sort((idA, idB) => {
+      const rowA = overallById.get(idA) ?? rowById.get(idA)!;
+      const rowB = overallById.get(idB) ?? rowById.get(idB)!;
+      return rowB.points - rowA.points || rowA.place - rowB.place || idA - idB;
+    });
+  const overallTeams: OverallTeam[] = overallOrder.map((id) => {
+    const divisionRow = rowById.get(id)!;
+    // Division micromatches omit other leagues. The combined row has every pair.
+    const row = overallById.get(id) ?? divisionRow;
+    return {
+      id: divisionRow.team_id,
+      name: divisionRow.team_name,
+      league: leagueByTeam.get(id)!,
+      pts: row.points,
+      w: row.wins,
+      d: row.draws,
+      l: row.losses,
+      results: overallOrder.map((opponentId) => cellScore(row, opponentId)),
+    };
+  });
 
   const tours: ParsedTour[] = [];
   for (const stage of stages) {

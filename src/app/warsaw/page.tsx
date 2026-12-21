@@ -96,21 +96,29 @@ function emptyOverall(): OverallView {
 
 /** Within-league scores only. Used when a payload has no `overall` (static fallback, old cache). */
 function deriveOverall(leagues: ChgkLeagueView[]): OverallView {
+  const leagueNames = leagues.flatMap((league) => league.teams.map(() => league.name));
+  const teamOrder = leagues.flatMap((league) => league.teams.map((_, index) => league.teamOrder[index] ?? -1));
+  const teams = leagues.flatMap((league, leagueIndex) =>
+    league.teams.map((team) => ({
+      name: team.name,
+      pts: team.pts,
+      w: team.w,
+      d: team.d,
+      l: team.l,
+      results: leagues.flatMap((other, otherIndex) =>
+        other.teams.map((_, col) => (otherIndex === leagueIndex ? (team.results[col] ?? null) : null)),
+      ),
+    })),
+  );
+  // Points first; equal points keep league-then-place order already in `teams`.
+  const order = teams.map((_, index) => index).sort((ia, ib) => teams[ib].pts - teams[ia].pts || ia - ib);
   return {
-    leagueNames: leagues.flatMap((league) => league.teams.map(() => league.name)),
-    teamOrder: leagues.flatMap((league) => league.teams.map((_, index) => league.teamOrder[index] ?? -1)),
-    teams: leagues.flatMap((league, leagueIndex) =>
-      league.teams.map((team) => ({
-        name: team.name,
-        pts: team.pts,
-        w: team.w,
-        d: team.d,
-        l: team.l,
-        results: leagues.flatMap((other, otherIndex) =>
-          other.teams.map((_, col) => (otherIndex === leagueIndex ? (team.results[col] ?? null) : null)),
-        ),
-      })),
-    ),
+    leagueNames: order.map((index) => leagueNames[index]),
+    teamOrder: order.map((index) => teamOrder[index]),
+    teams: order.map((row) => ({
+      ...teams[row],
+      results: order.map((col) => teams[row].results[col] ?? null),
+    })),
   };
 }
 

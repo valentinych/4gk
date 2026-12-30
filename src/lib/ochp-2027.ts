@@ -2,7 +2,11 @@ import { Prisma } from "@prisma/client";
 import type { Session } from "next-auth";
 import { fetchPlayerCurrentSeasonTeam, fetchTeam, fetchTeamLatestRating, fetchTeamTown } from "@/lib/chgk";
 import { db } from "@/lib/db";
-import { OCHP_2027_RATING_RELEASE_LABEL, ochp2027FrozenTeam } from "@/lib/ochp-2027-rating";
+import {
+  applyOchp2027ManualRatings,
+  OCHP_2027_RATING_RELEASE_LABEL,
+  ochp2027FrozenTeam,
+} from "@/lib/ochp-2027-rating";
 import { isOchp2027Status, type Ochp2027Status } from "@/lib/ochp-2027-status";
 import { formatWarsawDateTime, warsawInputValueToIso } from "@/lib/time";
 
@@ -41,7 +45,7 @@ export type OchpPublicTeam = {
   city: string;
   createdAt: string;
   rating: number | null;
-  /** True when `rating` is from a later/earlier release, not the frozen 31.12.2026 snapshot. Display only. */
+  /** True when `rating` is not from the frozen 31.12.2026 snapshot (fallback release or manual technical rating). Display only. */
   ratingFallback: boolean;
   /** Release date of a fallback rating, e.g. "19.11.2026". */
   ratingFallbackDate: string | null;
@@ -224,22 +228,24 @@ export async function loadOchp2027(session: Session | null): Promise<Ochp2027Sta
   }
   const facts = await factsPromise;
 
-  const teams: OchpPublicTeam[] = real.map((row) => {
-    const meta = factsFor(row.teamChgkId, facts);
-    return {
-      id: row.id,
-      teamChgkId: row.teamChgkId,
-      name: publicName(row.teamName, row.displayName),
-      city: meta.city,
-      rating: meta.rating,
-      ratingFallback: meta.ratingFallback,
-      ratingFallbackDate: meta.ratingFallbackDate,
-      polish: effectivePolish(row.polishOverride, meta.polish),
-      status: storedStatus(row.status),
-      createdAt: row.createdAt.toISOString(),
-      withdrawnAt: row.withdrawnAt?.toISOString() ?? null,
-    };
-  });
+  const teams: OchpPublicTeam[] = applyOchp2027ManualRatings(
+    real.map((row) => {
+      const meta = factsFor(row.teamChgkId, facts);
+      return {
+        id: row.id,
+        teamChgkId: row.teamChgkId,
+        name: publicName(row.teamName, row.displayName),
+        city: meta.city,
+        rating: meta.rating,
+        ratingFallback: meta.ratingFallback,
+        ratingFallbackDate: meta.ratingFallbackDate,
+        polish: effectivePolish(row.polishOverride, meta.polish),
+        status: storedStatus(row.status),
+        createdAt: row.createdAt.toISOString(),
+        withdrawnAt: row.withdrawnAt?.toISOString() ?? null,
+      };
+    }),
+  );
 
   const state: Ochp2027State = {
     opensAt: opensAt?.toISOString() ?? null,
@@ -261,24 +267,26 @@ export async function loadOchp2027(session: Session | null): Promise<Ochp2027Sta
     contactKind: row.contactKind,
     contactValue: row.contactValue,
   }));
-  state.testTeams = tests.map((row) => {
-    const meta = factsFor(row.teamChgkId, facts);
-    return {
-      id: row.id,
-      teamChgkId: row.teamChgkId,
-      name: publicName(row.teamName, row.displayName),
-      city: meta.city,
-      rating: meta.rating,
-      ratingFallback: meta.ratingFallback,
-      ratingFallbackDate: meta.ratingFallbackDate,
-      polish: effectivePolish(row.polishOverride, meta.polish),
-      status: storedStatus(row.status),
-      createdAt: row.createdAt.toISOString(),
-      withdrawnAt: row.withdrawnAt?.toISOString() ?? null,
-      contactKind: row.contactKind,
-      contactValue: row.contactValue,
-    };
-  });
+  state.testTeams = applyOchp2027ManualRatings(
+    tests.map((row) => {
+      const meta = factsFor(row.teamChgkId, facts);
+      return {
+        id: row.id,
+        teamChgkId: row.teamChgkId,
+        name: publicName(row.teamName, row.displayName),
+        city: meta.city,
+        rating: meta.rating,
+        ratingFallback: meta.ratingFallback,
+        ratingFallbackDate: meta.ratingFallbackDate,
+        polish: effectivePolish(row.polishOverride, meta.polish),
+        status: storedStatus(row.status),
+        createdAt: row.createdAt.toISOString(),
+        withdrawnAt: row.withdrawnAt?.toISOString() ?? null,
+        contactKind: row.contactKind,
+        contactValue: row.contactValue,
+      };
+    }),
+  );
   state.adminApplications = [...real, ...tests]
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((row) => {

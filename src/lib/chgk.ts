@@ -66,24 +66,45 @@ export async function fetchTeamTown(id: number): Promise<{ city: string | null; 
   }
 }
 
+function ratingReleaseDateLabel(iso: unknown): string | null {
+  if (typeof iso !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return match ? `${match[3]}.${match[2]}.${match[1]}` : null;
+}
+
+export type ChgkTeamLatestRating = {
+  rating: number;
+  /** Release date as DD.MM.YYYY, e.g. "19.11.2026". */
+  dateLabel: string | null;
+};
+
 /**
  * Current team rating on rating.chgk.info: `rating` of the newest release
  * (the same number the team's rating history lists first). Not on the team payload.
  * A miss is null and does not throw. Cached like the city lookup.
  */
-export async function fetchTeamRating(id: number): Promise<number | null> {
+export async function fetchTeamLatestRating(id: number): Promise<ChgkTeamLatestRating | null> {
   try {
     const res = await fetch(`${BASE}/teams/${id}/releases.json?itemsPerPage=1`, {
       next: { revalidate: 3600 },
     });
     if (!res.ok) return null;
     const data = await res.json();
-    const rows = (Array.isArray(data) ? data : (data.items ?? [])) as Array<{ rating?: unknown }>;
+    const rows = (Array.isArray(data) ? data : (data.items ?? [])) as Array<{
+      rating?: unknown;
+      release?: { date?: unknown };
+    }>;
     const rating = rows[0]?.rating;
-    return typeof rating === "number" && Number.isFinite(rating) ? rating : null;
+    if (typeof rating !== "number" || !Number.isFinite(rating)) return null;
+    return { rating, dateLabel: ratingReleaseDateLabel(rows[0]?.release?.date) };
   } catch {
     return null;
   }
+}
+
+export async function fetchTeamRating(id: number): Promise<number | null> {
+  const latest = await fetchTeamLatestRating(id);
+  return latest?.rating ?? null;
 }
 
 export async function fetchPlayerSeasons(

@@ -20,6 +20,8 @@ type PublicTeam = {
   city: string;
   createdAt: string;
   rating: number | null;
+  ratingFallback?: boolean;
+  ratingFallbackDate?: string | null;
   polish?: boolean;
   status: Ochp2027Status | null;
   withdrawnAt?: string | null;
@@ -73,6 +75,18 @@ function missingLast(aMissing: boolean, bMissing: boolean, diff: number): number
   if (aMissing) return 1;
   if (bMissing) return -1;
   return diff;
+}
+
+function RatingValue({ team }: { team: PublicTeam }) {
+  if (team.rating == null) return "—";
+  if (!team.ratingFallback) return team.rating;
+  const date = team.ratingFallbackDate?.trim();
+  const title = date ? `Релиз ${date}` : "Не релиз 31.12.2026";
+  return (
+    <span className="text-red-600 dark:text-red-400" title={title}>
+      {team.rating}
+    </span>
+  );
 }
 
 function compareTeams(a: PublicTeam, b: PublicTeam, sort: SortState): number {
@@ -336,7 +350,7 @@ function TeamsTable({ teams }: { teams: PublicTeam[] }) {
                 <td className="px-4 py-3 tabular-nums text-muted">{team.teamChgkId ?? "—"}</td>
                 <td className={`px-4 py-3 text-muted ${struck}`}>{team.city?.trim() || "—"}</td>
                 <td className={`px-4 py-3 text-right tabular-nums text-muted ${struck}`}>
-                  {team.rating == null ? "—" : team.rating}
+                  <RatingValue team={team} />
                 </td>
                 <td className={`px-4 py-3 text-right ${struck}`}>
                   {team.createdAt ? (
@@ -686,6 +700,8 @@ export function Ochp2027Client() {
               city: "—",
               createdAt: "",
               rating: null,
+              ratingFallback: false,
+              ratingFallbackDate: null,
               polish: false,
               status: null,
               withdrawnAt: null,
@@ -703,6 +719,8 @@ export function Ochp2027Client() {
             city: team.city || "—",
             createdAt: team.createdAt,
             rating: team.rating ?? null,
+            ratingFallback: team.ratingFallback === true,
+            ratingFallbackDate: team.ratingFallbackDate ?? null,
             polish: team.polish === true,
             status: isOchp2027Status(team.status) ? team.status : null,
             withdrawnAt: null,

@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { Session } from "next-auth";
-import { fetchPlayerCurrentSeasonTeam, fetchTeam, fetchTeamTown } from "@/lib/chgk";
+import { fetchPlayerCurrentSeasonTeam, fetchTeam, fetchTeamLatestRating, fetchTeamTown } from "@/lib/chgk";
 import { db } from "@/lib/db";
 import { OCHP_2027_RATING_RELEASE_LABEL, ochp2027FrozenTeam } from "@/lib/ochp-2027-rating";
 import { isOchp2027Status, type Ochp2027Status } from "@/lib/ochp-2027-status";
@@ -41,6 +41,10 @@ export type OchpPublicTeam = {
   city: string;
   createdAt: string;
   rating: number | null;
+  /** True when `rating` is from a later/earlier release, not the frozen 31.12.2026 snapshot. Display only. */
+  ratingFallback: boolean;
+  /** Release date of a fallback rating, e.g. "19.11.2026". */
+  ratingFallbackDate: string | null;
   polish: boolean;
   status: Ochp2027Status | null;
   withdrawnAt: string | null;
@@ -119,7 +123,21 @@ function registrationOpen(opensAt: Date | null, now: Date): boolean {
   return opensAt != null && now >= opensAt;
 }
 
-type TeamFacts = { city: string; rating: number | null; polish: boolean };
+type TeamFacts = {
+  city: string;
+  rating: number | null;
+  ratingFallback: boolean;
+  ratingFallbackDate: string | null;
+  polish: boolean;
+};
+
+const EMPTY_FACTS: TeamFacts = {
+  city: "—",
+  rating: null,
+  ratingFallback: false,
+  ratingFallbackDate: null,
+  polish: false,
+};
 
 async function loadTeamFacts(ids: Array<number | null>): Promise<Map<number, TeamFacts>> {
   const unique = [
@@ -134,15 +152,26 @@ async function loadTeamFacts(ids: Array<number | null>): Promise<Map<number, Tea
           {
             city: frozen.city.trim() || "—",
             rating: frozen.rating,
+            ratingFallback: false,
+            ratingFallbackDate: null,
             polish: frozen.polish,
           },
         ] as const;
       }
       try {
-        const town = await fetchTeamTown(id);
-        return [id, { city: town.city || "—", rating: null, polish: town.polish }] as const;
+        const [town, latest] = await Promise.all([fetchTeamTown(id), fetchTeamLatestRating(id)]);
+        return [
+          id,
+          {
+            city: town.city || "—",
+            rating: latest?.rating ?? null,
+            ratingFallback: latest != null,
+            ratingFallbackDate: latest?.dateLabel ?? null,
+            polish: town.polish,
+          },
+        ] as const;
       } catch {
-        return [id, { city: "—", rating: null, polish: false }] as const;
+        return [id, EMPTY_FACTS] as const;
       }
     }),
   );
@@ -150,8 +179,8 @@ async function loadTeamFacts(ids: Array<number | null>): Promise<Map<number, Tea
 }
 
 function factsFor(teamChgkId: number | null, facts: Map<number, TeamFacts>): TeamFacts {
-  if (teamChgkId == null) return { city: "—", rating: null, polish: false };
-  return facts.get(teamChgkId) ?? { city: "—", rating: null, polish: false };
+  if (teamChgkId == null) return EMPTY_FACTS;
+  return facts.get(teamChgkId) ?? EMPTY_FACTS;
 }
 
 function effectivePolish(override: boolean | null, ratingPolish: boolean): boolean {
@@ -203,6 +232,8 @@ export async function loadOchp2027(session: Session | null): Promise<Ochp2027Sta
       name: publicName(row.teamName, row.displayName),
       city: meta.city,
       rating: meta.rating,
+      ratingFallback: meta.ratingFallback,
+      ratingFallbackDate: meta.ratingFallbackDate,
       polish: effectivePolish(row.polishOverride, meta.polish),
       status: storedStatus(row.status),
       createdAt: row.createdAt.toISOString(),
@@ -238,6 +269,8 @@ export async function loadOchp2027(session: Session | null): Promise<Ochp2027Sta
       name: publicName(row.teamName, row.displayName),
       city: meta.city,
       rating: meta.rating,
+      ratingFallback: meta.ratingFallback,
+      ratingFallbackDate: meta.ratingFallbackDate,
       polish: effectivePolish(row.polishOverride, meta.polish),
       status: storedStatus(row.status),
       createdAt: row.createdAt.toISOString(),

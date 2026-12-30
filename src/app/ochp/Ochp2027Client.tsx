@@ -50,6 +50,7 @@ type OchpState = {
   open: boolean;
   isAdmin: boolean;
   viewer: { loggedIn: boolean; email: string | null; ownTeamName: string | null };
+  ratingReleaseDate: string;
   teams: PublicTeam[];
   contacts?: ContactRow[];
   testTeams?: TestTeam[];
@@ -113,27 +114,6 @@ function SortableTh({
         </span>
       </button>
     </th>
-  );
-}
-
-const STATUS_BADGE_CLASS: Record<Ochp2027Status, string> = {
-  "польская квота": "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200",
-  "общий рейтинг": "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200",
-  "первые заявившиеся":
-    "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200",
-  "вайлд-кард":
-    "border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-200",
-  "лист ожидания": "border-border bg-surface text-muted",
-};
-
-function StatusBadge({ status }: { status: string | null | undefined }) {
-  if (!isOchp2027Status(status)) return null;
-  return (
-    <span
-      className={`ml-1.5 inline-flex items-center whitespace-nowrap rounded-full border px-1.5 py-0.5 align-middle text-xs font-medium leading-none ${STATUS_BADGE_CLASS[status]}`}
-    >
-      {status}
-    </span>
   );
 }
 
@@ -350,7 +330,6 @@ function TeamsTable({ teams }: { teams: PublicTeam[] }) {
                   {team.withdrawnAt && <span className="sr-only">Убрана из списка. </span>}
                   <span className="inline-flex items-center whitespace-nowrap">
                     <span className={`font-medium ${struck}`}>{team.name}</span>
-                    <StatusBadge status={team.status} />
                     {team.polish ? <PolishFlag /> : null}
                   </span>
                 </td>
@@ -1140,6 +1119,9 @@ export function Ochp2027Client() {
             <h2 id={`${baseId}-list`} className="text-sm font-bold">
               Заявившиеся команды
             </h2>
+            <p className="mt-1 text-xs text-muted">
+              Рейтинг команд — релиз {state.ratingReleaseDate}.
+            </p>
             {publicTeams.length === 0 && testPreview.length === 0 ? (
               <p className="mt-2 text-sm text-muted">Пока никто не заявился.</p>
             ) : (

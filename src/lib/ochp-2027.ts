@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import type { Session } from "next-auth";
-import { fetchPlayerCurrentSeasonTeam, fetchTeam, fetchTeamRating, fetchTeamTown } from "@/lib/chgk";
+import { fetchPlayerCurrentSeasonTeam, fetchTeam, fetchTeamTown } from "@/lib/chgk";
 import { db } from "@/lib/db";
+import { OCHP_2027_RATING_RELEASE_LABEL, ochp2027FrozenTeam } from "@/lib/ochp-2027-rating";
 import { isOchp2027Status, type Ochp2027Status } from "@/lib/ochp-2027-status";
 import { formatWarsawDateTime, warsawInputValueToIso } from "@/lib/time";
 
@@ -77,6 +78,8 @@ export type Ochp2027State = {
     email: string | null;
     ownTeamName: string | null;
   };
+  /** Frozen rating.chgk.info release shown on this page, e.g. "31.12.2026". */
+  ratingReleaseDate: string;
   teams: OchpPublicTeam[];
   contacts?: OchpAdminContact[];
   testTeams?: OchpTestTeam[];
@@ -124,9 +127,20 @@ async function loadTeamFacts(ids: Array<number | null>): Promise<Map<number, Tea
   ];
   const pairs = await Promise.all(
     unique.map(async (id) => {
+      const frozen = ochp2027FrozenTeam(id);
+      if (frozen) {
+        return [
+          id,
+          {
+            city: frozen.city.trim() || "—",
+            rating: frozen.rating,
+            polish: frozen.polish,
+          },
+        ] as const;
+      }
       try {
-        const [town, rating] = await Promise.all([fetchTeamTown(id), fetchTeamRating(id)]);
-        return [id, { city: town.city || "—", rating, polish: town.polish }] as const;
+        const town = await fetchTeamTown(id);
+        return [id, { city: town.city || "—", rating: null, polish: town.polish }] as const;
       } catch {
         return [id, { city: "—", rating: null, polish: false }] as const;
       }
@@ -205,6 +219,7 @@ export async function loadOchp2027(session: Session | null): Promise<Ochp2027Sta
       email: user?.email?.trim() || null,
       ownTeamName,
     },
+    ratingReleaseDate: OCHP_2027_RATING_RELEASE_LABEL,
     teams,
   };
 

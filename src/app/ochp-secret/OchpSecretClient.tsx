@@ -22,14 +22,14 @@ type SortKey = "n" | "name" | "city" | "rating" | "time" | "quota";
 type SortDir = "asc" | "desc";
 type SortState = { key: SortKey; dir: SortDir };
 
-type SecretRow = PublicTeam & { n: number; placeholder?: boolean };
+type SecretRow = PublicTeam & { n?: number; placeholder?: boolean };
 
 const FIRST_COME_START = 1;
 const POLISH_START = 6;
 const OVERALL_START = 31;
 const WILDCARD_START = 56;
 const WILDCARD_SLOTS = 5;
-const REST_START = 61;
+const REST_START = 1;
 
 const STATUS_BADGE_CLASS: Record<Ochp2027Status, string> = {
   "польская квота": "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200",
@@ -151,7 +151,7 @@ function defaultRows(teams: PublicTeam[]): { listed: SecretRow[]; cancelled: Sec
   for (const team of restActive) listed.push(numbered(team, restN++));
   return {
     listed,
-    cancelled: withdrawn.map((team, i) => numbered(team, restN + i)),
+    cancelled: withdrawn.map((team) => ({ ...team })),
   };
 }
 
@@ -164,7 +164,7 @@ function compareTeams(a: SecretRow, b: SecretRow, sort: SortState): number {
   const sign = sort.dir === "asc" ? 1 : -1;
   switch (sort.key) {
     case "n":
-      return (a.n - b.n) * sign;
+      return ((a.n ?? 0) - (b.n ?? 0)) * sign;
     case "name":
       return compareText(a.name, b.name, sign);
     case "city":
@@ -203,7 +203,7 @@ function RatingValue({ team }: { team: PublicTeam }) {
 
 function TeamName({ team, struck }: { team: SecretRow; struck: string }) {
   if (!team.name) return null;
-  const nameClass = `font-medium whitespace-nowrap ${struck}`;
+  const nameClass = `font-medium break-words sm:whitespace-nowrap ${struck}`;
   const name =
     team.teamChgkId != null ? (
       <a
@@ -218,19 +218,19 @@ function TeamName({ team, struck }: { team: SecretRow; struck: string }) {
       <span className={nameClass}>{team.name}</span>
     );
   return (
-    <span className="inline-flex items-center whitespace-nowrap">
+    <span className="inline leading-snug sm:inline-flex sm:items-center sm:whitespace-nowrap">
       {name}
       {team.polish ? <PolishFlag /> : null}
     </span>
   );
 }
 
-function TeamRow({ team }: { team: SecretRow }) {
+function TeamRow({ team, showNumber = true }: { team: SecretRow; showNumber?: boolean }) {
   const struck = team.withdrawnAt ? "line-through" : "";
   return (
     <tr>
-      <td className="px-4 py-3 tabular-nums text-muted">{team.n}</td>
-      <td className="px-4 py-3">
+      {showNumber ? <td className="px-4 py-3 tabular-nums text-muted">{team.n}</td> : null}
+      <td className="max-w-[11rem] px-3 py-3 sm:max-w-none sm:px-4">
         {team.withdrawnAt && <span className="sr-only">Убрана из списка. </span>}
         <TeamName team={team} struck={struck} />
       </td>
@@ -260,12 +260,15 @@ function SecretTable({
   sort,
   onSort,
   splitLabel,
+  showNumber = true,
 }: {
   rows: SecretRow[];
   sort: SortState | null;
   onSort: (key: SortKey) => void;
   splitLabel?: string;
+  showNumber?: boolean;
 }) {
+  const columns = showNumber ? COLUMNS : COLUMNS.filter((column) => column.key !== "n");
   const withBadge = splitLabel ? rows.filter(hasQuotaBadge) : rows;
   const withoutBadge = splitLabel ? rows.filter((team) => !hasQuotaBadge(team)) : [];
   const showSplit = Boolean(splitLabel) && withBadge.length > 0 && withoutBadge.length > 0;
@@ -274,7 +277,7 @@ function SecretTable({
       <table className="min-w-full text-sm">
         <thead>
           <tr className="border-b border-border text-xs font-semibold uppercase tracking-wide text-muted">
-            {COLUMNS.map((column) => (
+            {columns.map((column) => (
               <SortableTh
                 key={column.key}
                 label={column.label}
@@ -290,12 +293,12 @@ function SecretTable({
         </thead>
         <tbody className="divide-y divide-border">
           {withBadge.map((team) => (
-            <TeamRow key={team.id} team={team} />
+            <TeamRow key={team.id} team={team} showNumber={showNumber} />
           ))}
           {showSplit && (
             <tr>
               <td
-                colSpan={COLUMNS.length}
+                colSpan={columns.length}
                 className="border-y-2 border-foreground/30 bg-background px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted"
               >
                 {splitLabel}
@@ -303,7 +306,7 @@ function SecretTable({
             </tr>
           )}
           {withoutBadge.map((team) => (
-            <TeamRow key={team.id} team={team} />
+            <TeamRow key={team.id} team={team} showNumber={showNumber} />
           ))}
         </tbody>
       </table>
@@ -329,7 +332,7 @@ function SortableTh({
   onSort: (key: SortKey) => void;
 }) {
   const active = sort?.key === column ? sort : null;
-  const pad = compact ? "w-12 px-1.5" : narrow ? "px-2" : "px-4";
+  const pad = compact ? "w-12 px-1.5" : narrow ? "px-2" : column === "name" ? "max-w-[11rem] px-3 sm:max-w-none sm:px-4" : "px-4";
   return (
     <th
       scope="col"
@@ -412,7 +415,7 @@ export function OchpSecretClient() {
               {cancelledRows.length > 0 && (
                 <section className="space-y-2">
                   <h2 className="text-lg font-semibold tracking-tight">Аннулированные заявки</h2>
-                  <SecretTable rows={cancelledRows} sort={sort} onSort={onSort} />
+                  <SecretTable rows={cancelledRows} sort={sort} onSort={onSort} showNumber={false} />
                 </section>
               )}
             </>

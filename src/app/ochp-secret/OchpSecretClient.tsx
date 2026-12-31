@@ -116,6 +116,11 @@ function wildcardPlaceholder(n: number): SecretRow {
   };
 }
 
+/** Withdrawn application filed 15.11.26, 10:00:40 (Warsaw). Hide from the cancelled table only. */
+function isHiddenCancelledApplication(team: PublicTeam): boolean {
+  return Boolean(team.withdrawnAt) && (team.createdAt || "").startsWith("2026-11-15T09:00:40");
+}
+
 function defaultRows(teams: PublicTeam[]): { listed: SecretRow[]; cancelled: SecretRow[] } {
   const first: PublicTeam[] = [];
   const polish: PublicTeam[] = [];
@@ -124,8 +129,9 @@ function defaultRows(teams: PublicTeam[]): { listed: SecretRow[]; cancelled: Sec
   const restActive: PublicTeam[] = [];
   const withdrawn: PublicTeam[] = [];
   for (const team of teams) {
-    if (team.withdrawnAt) withdrawn.push(team);
-    else if (team.status === "первые заявившиеся") first.push(team);
+    if (team.withdrawnAt) {
+      if (!isHiddenCancelledApplication(team)) withdrawn.push(team);
+    } else if (team.status === "первые заявившиеся") first.push(team);
     else if (team.status === "польская квота") polish.push(team);
     else if (team.status === "общий рейтинг") overall.push(team);
     else if (team.status === "вайлд-кард") wild.push(team);

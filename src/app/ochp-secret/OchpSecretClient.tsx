@@ -18,9 +18,18 @@ type PublicTeam = {
   withdrawnAt?: string | null;
 };
 
-type SortKey = "n" | "name" | "id" | "city" | "rating" | "time" | "quota" | "polish" | "list";
+type SortKey = "n" | "name" | "city" | "rating" | "time" | "quota";
 type SortDir = "asc" | "desc";
 type SortState = { key: SortKey; dir: SortDir };
+
+type SecretRow = PublicTeam & { n: number; placeholder?: boolean };
+
+const FIRST_COME_START = 1;
+const POLISH_START = 6;
+const OVERALL_START = 31;
+const WILDCARD_START = 56;
+const WILDCARD_SLOTS = 5;
+const REST_START = 61;
 
 const STATUS_BADGE_CLASS: Record<Ochp2027Status, string> = {
   "польская квота": "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200",
@@ -32,16 +41,13 @@ const STATUS_BADGE_CLASS: Record<Ochp2027Status, string> = {
   "лист ожидания": "border-border bg-surface text-muted",
 };
 
-const COLUMNS: { key: SortKey; label: string; align?: "right" }[] = [
+const COLUMNS: { key: SortKey; label: string; align?: "right"; compact?: boolean; narrow?: boolean }[] = [
   { key: "n", label: "№" },
   { key: "name", label: "Команда" },
-  { key: "id", label: "ID" },
   { key: "city", label: "Город" },
-  { key: "rating", label: "Рейтинг", align: "right" },
-  { key: "time", label: "Время", align: "right" },
+  { key: "rating", label: "Р.", align: "right", compact: true },
+  { key: "time", label: "Время", align: "right", narrow: true },
   { key: "quota", label: "Квота" },
-  { key: "polish", label: "Польша" },
-  { key: "list", label: "Список" },
 ];
 
 function missingLast(aMissing: boolean, bMissing: boolean, diff: number): number {
@@ -69,7 +75,7 @@ function StatusBadge({ status }: { status: string | null | undefined }) {
 function PolishFlag() {
   return (
     <span
-      className="inline-block h-4 w-4 shrink-0 overflow-hidden rounded-full border border-border align-middle"
+      className="ml-1.5 inline-block h-4 w-4 shrink-0 overflow-hidden rounded-full border border-border align-middle"
       title="Польша"
       role="img"
       aria-label="Польша"
@@ -80,25 +86,87 @@ function PolishFlag() {
   );
 }
 
-function defaultRows(teams: PublicTeam[]): PublicTeam[] {
-  const active: PublicTeam[] = [];
+function byCreatedAt(a: PublicTeam, b: PublicTeam): number {
+  const av = a.createdAt ? Date.parse(a.createdAt) : Number.NaN;
+  const bv = b.createdAt ? Date.parse(b.createdAt) : Number.NaN;
+  return missingLast(Number.isNaN(av), Number.isNaN(bv), av - bv) || compareText(a.name, b.name, 1);
+}
+
+function byRatingDesc(a: PublicTeam, b: PublicTeam): number {
+  return missingLast(a.rating == null, b.rating == null, (b.rating ?? 0) - (a.rating ?? 0)) || byCreatedAt(a, b);
+}
+
+function numbered(team: PublicTeam, n: number): SecretRow {
+  return { ...team, n };
+}
+
+function wildcardPlaceholder(n: number): SecretRow {
+  return {
+    id: `wildcard-${n}`,
+    teamChgkId: null,
+    name: "",
+    city: "",
+    createdAt: "",
+    rating: null,
+    polish: false,
+    status: "вайлд-кард",
+    withdrawnAt: null,
+    n,
+    placeholder: true,
+  };
+}
+
+function defaultRows(teams: PublicTeam[]): { listed: SecretRow[]; cancelled: SecretRow[] } {
+  const first: PublicTeam[] = [];
+  const polish: PublicTeam[] = [];
+  const overall: PublicTeam[] = [];
+  const wild: PublicTeam[] = [];
+  const restActive: PublicTeam[] = [];
   const withdrawn: PublicTeam[] = [];
   for (const team of teams) {
     if (team.withdrawnAt) withdrawn.push(team);
-    else active.push(team);
+    else if (team.status === "первые заявившиеся") first.push(team);
+    else if (team.status === "польская квота") polish.push(team);
+    else if (team.status === "общий рейтинг") overall.push(team);
+    else if (team.status === "вайлд-кард") wild.push(team);
+    else restActive.push(team);
   }
-  return [...active, ...withdrawn];
+  first.sort(byCreatedAt);
+  polish.sort(byRatingDesc);
+  overall.sort(byRatingDesc);
+  wild.sort(byRatingDesc);
+  restActive.sort(byRatingDesc);
+  withdrawn.sort(byRatingDesc);
+
+  const listed: SecretRow[] = [
+    ...first.map((team, i) => numbered(team, FIRST_COME_START + i)),
+    ...polish.map((team, i) => numbered(team, POLISH_START + i)),
+    ...overall.map((team, i) => numbered(team, OVERALL_START + i)),
+    ...wild.map((team, i) => numbered(team, WILDCARD_START + i)),
+  ];
+  for (let n = WILDCARD_START + wild.length; n < WILDCARD_START + WILDCARD_SLOTS; n++) {
+    listed.push(wildcardPlaceholder(n));
+  }
+  let restN = REST_START;
+  for (const team of restActive) listed.push(numbered(team, restN++));
+  return {
+    listed,
+    cancelled: withdrawn.map((team, i) => numbered(team, restN + i)),
+  };
 }
 
-function compareTeams(a: PublicTeam, b: PublicTeam, sort: SortState, index: Map<string, number>): number {
+function sortedRows(rows: SecretRow[], sort: SortState | null): SecretRow[] {
+  if (!sort) return rows;
+  return [...rows].sort((a, b) => compareTeams(a, b, sort));
+}
+
+function compareTeams(a: SecretRow, b: SecretRow, sort: SortState): number {
   const sign = sort.dir === "asc" ? 1 : -1;
   switch (sort.key) {
     case "n":
-      return ((index.get(a.id) ?? 0) - (index.get(b.id) ?? 0)) * sign;
+      return (a.n - b.n) * sign;
     case "name":
       return compareText(a.name, b.name, sign);
-    case "id":
-      return missingLast(a.teamChgkId == null, b.teamChgkId == null, ((a.teamChgkId ?? 0) - (b.teamChgkId ?? 0)) * sign);
     case "city":
       return compareText(a.city?.trim() || "", b.city?.trim() || "", sign);
     case "rating":
@@ -110,15 +178,15 @@ function compareTeams(a: PublicTeam, b: PublicTeam, sort: SortState, index: Map<
     }
     case "quota":
       return compareText(a.status ?? "", b.status ?? "", sign);
-    case "polish":
-      return ((a.polish ? 1 : 0) - (b.polish ? 1 : 0)) * sign;
-    case "list":
-      return ((a.withdrawnAt ? 1 : 0) - (b.withdrawnAt ? 1 : 0)) * sign;
   }
 }
 
-function hasQuotaBadge(team: PublicTeam): boolean {
+function hasQuotaBadge(team: SecretRow): boolean {
   return isOchp2027Status(team.status);
+}
+
+function formatSecretDateTime(iso: string): string {
+  return formatWarsawDateTimeWithSeconds(iso).replace(/^(\d{2}\.\d{2}\.)\d{2}(\d{2})/, "$1$2");
 }
 
 function RatingValue({ team }: { team: PublicTeam }) {
@@ -133,26 +201,49 @@ function RatingValue({ team }: { team: PublicTeam }) {
   );
 }
 
-function TeamRow({ team, index }: { team: PublicTeam; index: Map<string, number> }) {
+function TeamName({ team, struck }: { team: SecretRow; struck: string }) {
+  if (!team.name) return null;
+  const nameClass = `font-medium whitespace-nowrap ${struck}`;
+  const name =
+    team.teamChgkId != null ? (
+      <a
+        href={`https://rating.chgk.info/teams/${team.teamChgkId}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`${nameClass} hover:text-accent hover:underline`}
+      >
+        {team.name}
+      </a>
+    ) : (
+      <span className={nameClass}>{team.name}</span>
+    );
+  return (
+    <span className="inline-flex items-center whitespace-nowrap">
+      {name}
+      {team.polish ? <PolishFlag /> : null}
+    </span>
+  );
+}
+
+function TeamRow({ team }: { team: SecretRow }) {
   const struck = team.withdrawnAt ? "line-through" : "";
   return (
     <tr>
-      <td className="px-4 py-3 tabular-nums text-muted">{(index.get(team.id) ?? 0) + 1}</td>
+      <td className="px-4 py-3 tabular-nums text-muted">{team.n}</td>
       <td className="px-4 py-3">
         {team.withdrawnAt && <span className="sr-only">Убрана из списка. </span>}
-        <span className={`font-medium whitespace-nowrap ${struck}`}>{team.name}</span>
+        <TeamName team={team} struck={struck} />
       </td>
-      <td className="px-4 py-3 tabular-nums text-muted">{team.teamChgkId ?? "—"}</td>
-      <td className={`px-4 py-3 text-muted ${struck}`}>{team.city?.trim() || "—"}</td>
-      <td className={`px-4 py-3 text-right tabular-nums text-muted ${struck}`}>
-        <RatingValue team={team} />
+      <td className={`px-4 py-3 text-muted ${struck}`}>{team.placeholder ? "" : team.city?.trim() || "—"}</td>
+      <td className={`w-12 px-1.5 py-3 text-right tabular-nums text-muted whitespace-nowrap ${struck}`}>
+        {team.placeholder ? "" : <RatingValue team={team} />}
       </td>
-      <td className={`px-4 py-3 text-right ${struck}`}>
+      <td className={`px-2 py-3 text-right whitespace-nowrap ${struck}`}>
         {team.createdAt ? (
           <time dateTime={team.createdAt} className="text-xs text-muted tabular-nums">
-            {formatWarsawDateTimeWithSeconds(team.createdAt)}
+            {formatSecretDateTime(team.createdAt)}
           </time>
-        ) : (
+        ) : team.placeholder ? null : (
           <span className="text-xs text-muted">—</span>
         )}
       </td>
@@ -160,9 +251,63 @@ function TeamRow({ team, index }: { team: PublicTeam; index: Map<string, number>
         <StatusBadge status={team.status} />
         {!isOchp2027Status(team.status) && <span className="text-muted">—</span>}
       </td>
-      <td className="px-4 py-3">{team.polish ? <PolishFlag /> : <span className="text-muted">—</span>}</td>
-      <td className={`px-4 py-3 text-muted ${struck}`}>{team.withdrawnAt ? "убрана" : "в списке"}</td>
     </tr>
+  );
+}
+
+function SecretTable({
+  rows,
+  sort,
+  onSort,
+  splitLabel,
+}: {
+  rows: SecretRow[];
+  sort: SortState | null;
+  onSort: (key: SortKey) => void;
+  splitLabel?: string;
+}) {
+  const withBadge = splitLabel ? rows.filter(hasQuotaBadge) : rows;
+  const withoutBadge = splitLabel ? rows.filter((team) => !hasQuotaBadge(team)) : [];
+  const showSplit = Boolean(splitLabel) && withBadge.length > 0 && withoutBadge.length > 0;
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+      <table className="min-w-full text-sm">
+        <thead>
+          <tr className="border-b border-border text-xs font-semibold uppercase tracking-wide text-muted">
+            {COLUMNS.map((column) => (
+              <SortableTh
+                key={column.key}
+                label={column.label}
+                column={column.key}
+                sort={sort}
+                align={column.align}
+                compact={column.compact}
+                narrow={column.narrow}
+                onSort={onSort}
+              />
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {withBadge.map((team) => (
+            <TeamRow key={team.id} team={team} />
+          ))}
+          {showSplit && (
+            <tr>
+              <td
+                colSpan={COLUMNS.length}
+                className="border-y-2 border-foreground/30 bg-background px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted"
+              >
+                {splitLabel}
+              </td>
+            </tr>
+          )}
+          {withoutBadge.map((team) => (
+            <TeamRow key={team.id} team={team} />
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -171,20 +316,25 @@ function SortableTh({
   column,
   sort,
   align,
+  compact,
+  narrow,
   onSort,
 }: {
   label: string;
   column: SortKey;
   sort: SortState | null;
   align?: "right";
+  compact?: boolean;
+  narrow?: boolean;
   onSort: (key: SortKey) => void;
 }) {
   const active = sort?.key === column ? sort : null;
+  const pad = compact ? "w-12 px-1.5" : narrow ? "px-2" : "px-4";
   return (
     <th
       scope="col"
       aria-sort={active ? (active.dir === "asc" ? "ascending" : "descending") : "none"}
-      className={`px-4 py-2 font-semibold ${align === "right" ? "text-right" : "text-left"}`}
+      className={`${pad} py-2 font-semibold ${align === "right" ? "text-right" : "text-left"}`}
     >
       <button
         type="button"
@@ -225,20 +375,14 @@ export function OchpSecretClient() {
     };
   }, []);
 
-  const orderedDefault = useMemo(() => (teams ? defaultRows(teams) : []), [teams]);
-  const index = useMemo(() => new Map(orderedDefault.map((team, i) => [team.id, i])), [orderedDefault]);
-  const rows = useMemo(() => {
-    if (!sort) return orderedDefault;
-    return [...orderedDefault].sort((a, b) => compareTeams(a, b, sort, index));
-  }, [orderedDefault, sort, index]);
-  const withBadge = useMemo(() => rows.filter(hasQuotaBadge), [rows]);
-  const withoutBadge = useMemo(() => rows.filter((team) => !hasQuotaBadge(team)), [rows]);
-  const showSplit = withBadge.length > 0 && withoutBadge.length > 0;
+  const orderedDefault = useMemo(() => (teams ? defaultRows(teams) : { listed: [], cancelled: [] }), [teams]);
+  const listedRows = useMemo(() => sortedRows(orderedDefault.listed, sort), [orderedDefault, sort]);
+  const cancelledRows = useMemo(() => sortedRows(orderedDefault.cancelled, sort), [orderedDefault, sort]);
 
   function onSort(key: SortKey) {
     setSort((prev) => {
       if (prev?.key !== key) {
-        const descFirst = key === "rating" || key === "time" || key === "id" || key === "n";
+        const descFirst = key === "rating" || key === "time" || key === "n";
         return { key, dir: descFirst ? "desc" : "asc" };
       }
       return { key, dir: prev.dir === "desc" ? "asc" : "desc" };
@@ -258,45 +402,20 @@ export function OchpSecretClient() {
           {ratingReleaseDate && (
             <p className="text-xs text-muted">Рейтинг команд — релиз {ratingReleaseDate}.</p>
           )}
-          {rows.length === 0 ? (
+          {listedRows.length === 0 && cancelledRows.length === 0 ? (
             <p className="text-sm text-muted">Пока никто не заявился.</p>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-              <table className="min-w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-xs font-semibold uppercase tracking-wide text-muted">
-                    {COLUMNS.map((column) => (
-                      <SortableTh
-                        key={column.key}
-                        label={column.label}
-                        column={column.key}
-                        sort={sort}
-                        align={column.align}
-                        onSort={onSort}
-                      />
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {withBadge.map((team) => (
-                    <TeamRow key={team.id} team={team} index={index} />
-                  ))}
-                  {showSplit && (
-                    <tr>
-                      <td
-                        colSpan={COLUMNS.length}
-                        className="border-y-2 border-foreground/30 bg-background px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted"
-                      >
-                        Без плашки
-                      </td>
-                    </tr>
-                  )}
-                  {withoutBadge.map((team) => (
-                    <TeamRow key={team.id} team={team} index={index} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              {listedRows.length > 0 && (
+                <SecretTable rows={listedRows} sort={sort} onSort={onSort} splitLabel="Лист ожидания" />
+              )}
+              {cancelledRows.length > 0 && (
+                <section className="space-y-2">
+                  <h2 className="text-lg font-semibold tracking-tight">Аннулированные заявки</h2>
+                  <SecretTable rows={cancelledRows} sort={sort} onSort={onSort} />
+                </section>
+              )}
+            </>
           )}
         </>
       )}

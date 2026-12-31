@@ -28,6 +28,7 @@ export const OCHP_2027_MANUAL_RATINGS: Readonly<Record<string, number>> = {
   "Идите к черту": 10513,
   "Византийский консенСУС": 10619,
   "Ну, хотя бы начните": 6489,
+  "Летучий Голландец": 13389,
 };
 
 type RatedTeam = {

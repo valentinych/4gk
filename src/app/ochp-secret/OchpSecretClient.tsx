@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { isOchp2027Status, type Ochp2027Status } from "@/lib/ochp-2027-status";
 import { formatWarsawDateTimeWithSeconds } from "@/lib/time";
+
+type ContactKind = "EMAIL" | "TELEGRAM" | "OTHER";
 
 type PublicTeam = {
   id: string;
@@ -18,6 +20,14 @@ type PublicTeam = {
   withdrawnAt?: string | null;
 };
 
+type AdminContact = {
+  id: string;
+  contactKind: ContactKind;
+  contactValue: string;
+};
+
+type TelegramLink = { text: string; href: string };
+
 type SortKey = "n" | "name" | "city" | "rating" | "time" | "quota";
 type SortDir = "asc" | "desc";
 type SortState = { key: SortKey; dir: SortDir };
@@ -30,6 +40,12 @@ const OVERALL_START = 31;
 const WILDCARD_START = 56;
 const WILDCARD_SLOTS = 5;
 const REST_START = 1;
+const MAIN_POOL_STATUSES = new Set<Ochp2027Status>([
+  "первые заявившиеся",
+  "польская квота",
+  "общий рейтинг",
+  "вайлд-кард",
+]);
 
 const STATUS_BADGE_CLASS: Record<Ochp2027Status, string> = {
   "польская квота": "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200",
@@ -193,6 +209,66 @@ function hasQuotaBadge(team: SecretRow): boolean {
 
 function formatSecretDateTime(iso: string): string {
   return formatWarsawDateTimeWithSeconds(iso).replace(/^(\d{2}\.\d{2}\.)\d{2}(\d{2})/, "$1$2");
+}
+
+function telegramHref(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const urlMatch = value.match(/^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\/([^\s?#]+)/i);
+  if (urlMatch) {
+    const path = urlMatch[1].replace(/\/+$/, "");
+    if (!path) return null;
+    if (/^https?:\/\//i.test(value)) return value.replace(/^http:\/\//i, "https://");
+    const host = /telegram\.me/i.test(value) ? "telegram.me" : "t.me";
+    return `https://${host}/${path}`;
+  }
+  const username = value.replace(/^@/, "").split(/[/?#\s]/)[0];
+  if (!username) return null;
+  return `https://t.me/${username}`;
+}
+
+function mainPoolContacts(
+  listed: SecretRow[],
+  contacts: AdminContact[],
+): { emails: string[]; telegrams: TelegramLink[] } {
+  const byId = new Map(contacts.map((row) => [row.id, row]));
+  const pool = listed
+    .filter(
+      (team) =>
+        !team.placeholder &&
+        !team.withdrawnAt &&
+        team.status != null &&
+        MAIN_POOL_STATUSES.has(team.status),
+    )
+    .sort((a, b) => (a.n ?? 0) - (b.n ?? 0));
+  const emails: string[] = [];
+  const telegrams: TelegramLink[] = [];
+  for (const team of pool) {
+    const contact = byId.get(team.id);
+    const value = contact?.contactValue.trim() ?? "";
+    if (!contact || !value) continue;
+    if (contact.contactKind === "EMAIL") emails.push(value);
+    else if (contact.contactKind === "TELEGRAM") {
+      const href = telegramHref(value);
+      if (href) telegrams.push({ text: value, href });
+    }
+  }
+  return { emails, telegrams };
+}
+
+function AdminContactBlock({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className="rounded-xl border border-border bg-surface">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-semibold tracking-tight">{title}</summary>
+      <div className="border-t border-border px-4 py-3 text-sm leading-relaxed break-words">{children}</div>
+    </details>
+  );
 }
 
 function RatingValue({ team }: { team: PublicTeam }) {
@@ -362,6 +438,7 @@ function SortableTh({
 export function OchpSecretClient() {
   const [teams, setTeams] = useState<PublicTeam[] | null>(null);
   const [ratingReleaseDate, setRatingReleaseDate] = useState<string | null>(null);
+  const [adminContacts, setAdminContacts] = useState<AdminContact[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sort, setSort] = useState<SortState | null>(null);
 
@@ -369,11 +446,20 @@ export function OchpSecretClient() {
     let cancelled = false;
     fetch("/api/ochp/2027", { cache: "no-store" })
       .then(async (res) => {
-        const data = (await res.json()) as { teams?: PublicTeam[]; ratingReleaseDate?: string; error?: string };
+        const data = (await res.json()) as {
+          teams?: PublicTeam[];
+          ratingReleaseDate?: string;
+          isAdmin?: boolean;
+          contacts?: AdminContact[];
+          error?: string;
+        };
         if (!res.ok) throw new Error(data.error || "Не удалось загрузить заявки");
         if (!cancelled) {
           setTeams(Array.isArray(data.teams) ? data.teams : []);
           setRatingReleaseDate(data.ratingReleaseDate ?? null);
+          setAdminContacts(
+            data.isAdmin === true && Array.isArray(data.contacts) ? data.contacts : null,
+          );
         }
       })
       .catch((e: unknown) => {
@@ -387,6 +473,10 @@ export function OchpSecretClient() {
   const orderedDefault = useMemo(() => (teams ? defaultRows(teams) : { listed: [], cancelled: [] }), [teams]);
   const listedRows = useMemo(() => sortedRows(orderedDefault.listed, sort), [orderedDefault, sort]);
   const cancelledRows = useMemo(() => sortedRows(orderedDefault.cancelled, sort), [orderedDefault, sort]);
+  const poolContacts = useMemo(
+    () => (adminContacts ? mainPoolContacts(orderedDefault.listed, adminContacts) : null),
+    [adminContacts, orderedDefault.listed],
+  );
 
   function onSort(key: SortKey) {
     setSort((prev) => {
@@ -425,6 +515,30 @@ export function OchpSecretClient() {
                 </section>
               )}
             </>
+          )}
+          {poolContacts && (
+            <div className="space-y-2">
+              <AdminContactBlock title="Емейлы основного пула">
+                {poolContacts.emails.length > 0 ? poolContacts.emails.join(", ") : "—"}
+              </AdminContactBlock>
+              <AdminContactBlock title="Телеграм основного пула">
+                {poolContacts.telegrams.length > 0
+                  ? poolContacts.telegrams.map((item, i) => (
+                      <span key={`${item.href}-${i}`}>
+                        {i > 0 ? ", " : null}
+                        <a
+                          href={item.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="hover:text-accent hover:underline"
+                        >
+                          {item.text}
+                        </a>
+                      </span>
+                    ))
+                  : "—"}
+              </AdminContactBlock>
+            </div>
           )}
         </>
       )}

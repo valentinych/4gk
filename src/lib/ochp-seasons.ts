@@ -215,7 +215,7 @@ export const OCHP_2027_TILES: OchpLandingTile[] = [
   {
     slug: "teams",
     emoji: "👥",
-    title: "Список команд",
+    title: "Участники турнира",
     href: `/ochp/${OCHP_REGISTRATION_YEAR}/teams`,
   },
 ];

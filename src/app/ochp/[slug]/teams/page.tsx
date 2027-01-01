@@ -18,7 +18,7 @@ export async function generateMetadata({
   const { slug } = await params;
   if (parseKnownOchpYearSlug(slug) !== OCHP_REGISTRATION_YEAR) return {};
   return {
-    title: "Список команд",
+    title: "Участники турнира",
     description: "Список заявившихся команд Открытого чемпионата Польши 2027.",
   };
 }
@@ -41,7 +41,7 @@ export default async function OchpTeamsPage({
         Назад к ОЧП
       </Link>
       <div id="page-ochp-teams-header" className="mb-6 flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Список команд</h1>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Участники турнира</h1>
         <Image
           src="/ochp-logo.png"
           alt=""

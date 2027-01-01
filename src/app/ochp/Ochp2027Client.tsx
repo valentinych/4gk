@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { CheckCircle2, Loader2, Search, X } from "lucide-react";
 import { isOchp2027Status, OCHP_2027_STATUSES, type Ochp2027Status } from "@/lib/ochp-2027-status";
 import { formatWarsawDateTime, formatWarsawDateTimeWithSeconds, isoToWarsawInputValue } from "@/lib/time";
@@ -367,6 +367,31 @@ function TeamsTable({ teams }: { teams: PublicTeam[] }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+function CutBlock({
+  id,
+  labelledBy,
+  titleId,
+  title,
+  children,
+}: {
+  id?: string;
+  labelledBy: string;
+  titleId: string;
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <details id={id} aria-labelledby={labelledBy} className="rounded-xl border border-border bg-surface">
+      <summary className="cursor-pointer px-4 py-3 text-sm font-semibold tracking-tight">
+        <h2 id={titleId} className="inline text-sm font-semibold tracking-tight">
+          {title}
+        </h2>
+      </summary>
+      <div className="border-t border-border px-4 py-3">{children}</div>
+    </details>
   );
 }
 
@@ -1133,11 +1158,13 @@ export function Ochp2027Client() {
             </form>
           )}
 
-          <section id="page-ochp-teams" aria-labelledby={`${baseId}-list`}>
-            <h2 id={`${baseId}-list`} className="text-sm font-bold">
-              Заявившиеся команды
-            </h2>
-            <p className="mt-1 text-xs text-muted">
+          <CutBlock
+            id="page-ochp-teams"
+            labelledBy={`${baseId}-list`}
+            titleId={`${baseId}-list`}
+            title="Заявившиеся команды"
+          >
+            <p className="text-xs text-muted">
               Рейтинг команд — релиз {state.ratingReleaseDate}.
             </p>
             {publicTeams.length === 0 && testPreview.length === 0 ? (
@@ -1157,14 +1184,15 @@ export function Ochp2027Client() {
                 )}
               </>
             )}
-          </section>
+          </CutBlock>
 
           {isAdmin && (
-            <section aria-labelledby={`${baseId}-committee`}>
-              <h2 id={`${baseId}-committee`} className="text-sm font-bold">
-                Заявки для оргкомитета
-              </h2>
-              <p className="mt-1 text-xs text-muted">
+            <CutBlock
+              labelledBy={`${baseId}-committee`}
+              titleId={`${baseId}-committee`}
+              title="Заявки для оргкомитета"
+            >
+              <p className="text-xs text-muted">
                 Видны только администраторам. Тестовые заявки отмечены и в общий список не попадают.
               </p>
               <AdminApplicationsTable
@@ -1174,7 +1202,7 @@ export function Ochp2027Client() {
                 onStatus={(id, status) => void saveApplication(id, { status })}
                 onWithdraw={(id, withdrawn) => void saveApplication(id, { withdrawn })}
               />
-            </section>
+            </CutBlock>
           )}
 
           {isAdmin && (

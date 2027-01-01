@@ -212,6 +212,12 @@ export const OCHP_2027_TILES: OchpLandingTile[] = [
     title: "О турнире",
     href: `/ochp/${OCHP_REGISTRATION_YEAR}/about`,
   },
+  {
+    slug: "teams",
+    emoji: "👥",
+    title: "Список команд",
+    href: `/ochp/${OCHP_REGISTRATION_YEAR}/teams`,
+  },
 ];
 
 /** Current-season tiles on `/ochp/2026`. href omitted → `/ochp/[slug]`. */
